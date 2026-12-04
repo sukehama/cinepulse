@@ -1,0 +1,191 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Public profile details for a CinePulse user",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "displayNameLower": { "type": "string", "maxLength": 100 },
+        "handle": { "type": "string", "maxLength": 64 },
+        "handleLower": { "type": "string", "maxLength": 64 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "bannerUrl": { "type": "string", "maxLength": 1000 },
+        "bio": { "type": "string", "maxLength": 500 },
+        "themeGradient": { "type": "string", "maxLength": 100 },
+        "bannerGradient": { "type": "string", "maxLength": 100 },
+        "favoriteIds": { "type": "array", "description": "Up to 4 favorite movie/show IDs" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName"]
+    },
+    "UserPrivate": {
+      "title": "UserPrivate",
+      "description": "Private PII and user-specific settings",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 200 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email"]
+    },
+    "WatchHistoryItem": {
+      "title": "WatchHistoryItem",
+      "description": "Log of a watched film, TV season, or TV episode",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 300 },
+        "type": { "type": "string", "enum": ["movie", "series", "tv"] },
+        "poster": { "type": "string", "maxLength": 1000 },
+        "year": { "type": "number" },
+        "rating": { "type": "number" },
+        "watchedAt": { "type": "string", "maxLength": 100 },
+        "review": { "type": "string", "maxLength": 2000 },
+        "hasSpoilers": { "type": "boolean" },
+        "isRewatch": { "type": "boolean" },
+        "isSeasonReview": { "type": "boolean" },
+        "source": { "type": "string", "maxLength": 40 },
+        "seasonNumber": { "type": "number" },
+        "episodeNumber": { "type": "number" },
+        "episodeTitle": { "type": "string", "maxLength": 300 },
+        "runtimeMinutes": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "mediaId", "title", "type"]
+    },
+    "WatchlistItem": {
+      "title": "WatchlistItem",
+      "description": "Bookmark of a film or TV show to watch later",
+      "type": "object",
+      "properties": {
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 300 },
+        "type": { "type": "string", "enum": ["movie", "series", "tv"] },
+        "poster": { "type": "string", "maxLength": 1000 },
+        "year": { "type": "number" },
+        "imdbRating": { "type": "number" },
+        "addedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["mediaId", "userId", "title"]
+    },
+    "CustomList": {
+      "title": "CustomList",
+      "description": "User-curated ranked or unranked film and series list",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 1000 },
+        "isRanked": { "type": "boolean" },
+        "mediaIds": { "type": "array", "description": "Ordered list of media IDs" },
+        "createdAt": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["userId", "title", "isRanked", "mediaIds"]
+    },
+    "CommunityReview": {
+      "title": "CommunityReview",
+      "description": "Public film or season review with optional spoiler flag",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "authorName": { "type": "string", "maxLength": 100 },
+        "authorHandle": { "type": "string", "maxLength": 64 },
+        "authorAvatar": { "type": "string", "maxLength": 1000 },
+        "rating": { "type": "number" },
+        "content": { "type": "string", "maxLength": 2000 },
+        "hasSpoilers": { "type": "boolean" },
+        "seasonNumber": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 100 },
+        "likes": { "type": "number" }
+      },
+      "required": ["mediaId", "userId", "authorName", "content", "hasSpoilers"]
+    },
+    "ActivityItem": {
+      "title": "ActivityItem",
+      "description": "Social feed entry for recent watches or ratings",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userDisplayName": { "type": "string", "maxLength": 100 },
+        "userHandle": { "type": "string", "maxLength": 64 },
+        "userPhoto": { "type": "string", "maxLength": 1000 },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "mediaTitle": { "type": "string", "maxLength": 300 },
+        "mediaType": { "type": "string", "enum": ["movie", "series", "tv"] },
+        "releaseYear": { "type": "number" },
+        "mediaPoster": { "type": "string", "maxLength": 1000 },
+        "action": { "type": "string", "enum": ["watched", "rated", "added_to_watchlist"] },
+        "rating": { "type": "number" },
+        "review": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "userDisplayName", "mediaTitle", "action"]
+    },
+    "Friendship": {
+      "title": "Friendship",
+      "description": "Bidirectional friend connection and request state between two users",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "users": { "type": "array", "description": "Two sorted user UIDs in the friendship" },
+        "requesterId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requesterName": { "type": "string", "maxLength": 100 },
+        "requesterHandle": { "type": "string", "maxLength": 64 },
+        "requesterAvatar": { "type": "string", "maxLength": 1000 },
+        "recipientName": { "type": "string", "maxLength": 100 },
+        "recipientHandle": { "type": "string", "maxLength": 64 },
+        "recipientAvatar": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["pending", "accepted", "declined"] },
+        "createdAt": { "type": "string", "maxLength": 100 },
+        "updatedAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["id", "users", "requesterId", "recipientId", "requesterName", "recipientName", "status"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "Public user profile and favorites"
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": "UserPrivate",
+      "description": "Isolated private settings and PII"
+    },
+    "/users/{userId}/history/{entryId}": {
+      "schema": "WatchHistoryItem",
+      "description": "User watch diary records"
+    },
+    "/users/{userId}/watchlist/{mediaId}": {
+      "schema": "WatchlistItem",
+      "description": "User watchlist bookmarks"
+    },
+    "/users/{userId}/lists/{listId}": {
+      "schema": "CustomList",
+      "description": "User custom ranked and unranked lists"
+    },
+    "/reviews/{reviewId}": {
+      "schema": "CommunityReview",
+      "description": "Public film and series reviews"
+    },
+    "/activities/{activityId}": {
+      "schema": "ActivityItem",
+      "description": "Recent watch and rating feed entries"
+    },
+    "/friendships/{friendshipId}": {
+      "schema": "Friendship",
+      "description": "User friend requests and accepted connections"
+    }
+  }
+}

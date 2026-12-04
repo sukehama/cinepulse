@@ -1,0 +1,654 @@
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import {
+  X,
+  Star,
+  Calendar,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  ChevronLeft,
+  Sparkles,
+  Clock,
+  HelpCircle,
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { MediaItem } from '../types';
+
+type DateChoice = 'today' | 'release' | 'custom' | 'unknown';
+
+function formatDisplayDate(isoDate: string): string {
+  const parts = (isoDate || '').split('-').map(Number);
+  if (parts.length !== 3 || parts.some(Number.isNaN)) return isoDate;
+  const months = [
+    'Jan',
+    'Feb',
+    'Mar',
+    'Apr',
+    'May',
+    'Jun',
+    'Jul',
+    'Aug',
+    'Sep',
+    'Oct',
+    'Nov',
+    'Dec',
+  ];
+  const [year, month, day] = parts;
+  return `${months[(month - 1) % 12]} ${day}, ${year}`;
+}
+
+export const LogWatchModal: React.FC = () => {
+  const {
+    isLogModalOpen,
+    closeLogModal,
+    selectedMedia,
+    logModalPrefill,
+    logWatchEntry,
+    updateWatchEntry,
+    isEpisodeWatched,
+    mediaList,
+    fetchSeasonEpisodes,
+  } = useApp();
+
+  const [activeMedia, setActiveMedia] = useState<MediaItem | null>(selectedMedia);
+  const [step, setStep] = useState<1 | 2>(1);
+  const [stepDirection, setStepDirection] = useState<'forward' | 'back'>('forward');
+
+  // Step 1: Pure rating (0.5 - 5.0) + short note
+  const [rating, setRating] = useState<number>(0);
+  const [hoverRating, setHoverRating] = useState<number | null>(null);
+  const [isDraggingStars, setIsDraggingStars] = useState(false);
+  const [poppedStar, setPoppedStar] = useState<number | null>(null);
+  const [note, setNote] = useState<string>('');
+
+  // Preselected TV Episode coordinates (always episode-scoped for TV)
+  const [seasonNumber, setSeasonNumber] = useState<number>(1);
+  const [episodeNumber, setEpisodeNumber] = useState<number>(1);
+
+  // Step 2: Date cards
+  const todayStr = new Date().toISOString().split('T')[0];
+  const [dateChoice, setDateChoice] = useState<DateChoice>('today');
+  const [customDate, setCustomDate] = useState<string>(todayStr);
+
+  const starTrackRef = useRef<HTMLDivElement>(null);
+  const dateInputRef = useRef<HTMLInputElement>(null);
+
+  const editingEntry = logModalPrefill?.editEntry;
+
+  useEffect(() => {
+    if (!isLogModalOpen) return;
+
+    setStep(1);
+    setStepDirection('forward');
+    setHoverRating(null);
+    setIsDraggingStars(false);
+    setPoppedStar(null);
+
+    const baseMedia = selectedMedia || mediaList[0] || null;
+    setActiveMedia(baseMedia);
+
+    if (editingEntry) {
+      const normalized =
+        typeof editingEntry.userRating === 'number'
+          ? Math.min(
+              5,
+              editingEntry.userRating > 5 ? editingEntry.userRating / 2 : editingEntry.userRating
+            )
+          : 0;
+      setRating(normalized);
+      setNote(editingEntry.review || '');
+      setSeasonNumber(logModalPrefill?.seasonNumber || editingEntry.seasonNumber || 1);
+      setEpisodeNumber(logModalPrefill?.episodeNumber || editingEntry.episodeNumber || 1);
+
+      if (editingEntry.undated) {
+        setDateChoice('unknown');
+        setCustomDate(todayStr);
+      } else if (editingEntry.watchedAt === todayStr) {
+        setDateChoice('today');
+        setCustomDate(todayStr);
+      } else {
+        setDateChoice('custom');
+        setCustomDate(editingEntry.watchedAt || todayStr);
+      }
+    } else {
+      setRating(0);
+      setNote('');
+      setDateChoice('today');
+      setCustomDate(todayStr);
+
+      if (baseMedia?.mediaType === 'tv') {
+        if (logModalPrefill?.seasonNumber && logModalPrefill?.episodeNumber) {
+          setSeasonNumber(logModalPrefill.seasonNumber);
+          setEpisodeNumber(logModalPrefill.episodeNumber);
+        } else {
+          // Pick next unwatched episode automatically
+          const sortedEps = [...(baseMedia.episodes || [])].sort((a, b) =>
+            a.season !== b.season ? a.season - b.season : a.episodeNumber - b.episodeNumber
+          );
+          const nextEp = sortedEps.find(
+            (ep) => !isEpisodeWatched(baseMedia.id, ep.season, ep.episodeNumber)
+          );
+          setSeasonNumber(nextEp?.season || 1);
+          setEpisodeNumber(nextEp?.episodeNumber || 1);
+        }
+      }
+    }
+  }, [isLogModalOpen, selectedMedia?.id, logModalPrefill]);
+
+  const currentItem = useMemo(() => {
+    const base = activeMedia || selectedMedia || mediaList[0] || null;
+    if (!base) return null;
+    return mediaList.find((m) => m.id === base.id) || base;
+  }, [activeMedia, selectedMedia, mediaList]);
+
+  useEffect(() => {
+    if (!isLogModalOpen || !currentItem || currentItem.mediaType !== 'tv') return;
+    const hasEps = (currentItem.episodes || []).some((e) => e.season === seasonNumber);
+    if (!hasEps) {
+      fetchSeasonEpisodes(currentItem, seasonNumber);
+    }
+  }, [isLogModalOpen, currentItem?.id, currentItem?.mediaType, seasonNumber]);
+
+  if (!isLogModalOpen || !currentItem) return null;
+
+  const isTv = currentItem.mediaType === 'tv';
+
+  const matchedEpisode = isTv
+    ? (currentItem.episodes || []).find(
+        (ep) => ep.season === seasonNumber && ep.episodeNumber === episodeNumber
+      )
+    : undefined;
+
+  const resolvedEpisodeTitle =
+    matchedEpisode?.title || logModalPrefill?.episodeTitle || `Episode ${episodeNumber}`;
+
+  const headerSubtitle = isTv
+    ? `S${String(seasonNumber).padStart(2, '0')}E${String(episodeNumber).padStart(
+        2,
+        '0'
+      )} • ${resolvedEpisodeTitle}`
+    : `${currentItem.releaseYear}${currentItem.genres?.[0] ? ` • ${currentItem.genres[0]}` : ''}`;
+
+  const releaseDateIso = isTv
+    ? matchedEpisode?.released && /^\d{4}-\d{2}-\d{2}/.test(matchedEpisode.released)
+      ? matchedEpisode.released.substring(0, 10)
+      : currentItem.releaseDate && /^\d{4}-\d{2}-\d{2}/.test(currentItem.releaseDate)
+      ? currentItem.releaseDate.substring(0, 10)
+      : `${currentItem.releaseYear || 2024}-01-01`
+    : currentItem.releaseDate && /^\d{4}-\d{2}-\d{2}/.test(currentItem.releaseDate)
+    ? currentItem.releaseDate.substring(0, 10)
+    : `${currentItem.releaseYear || 2024}-01-01`;
+
+  const displayRating = hoverRating ?? rating;
+
+  const computeStarRatingFromClientX = (clientX: number): number => {
+    const rect = starTrackRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return rating || 4.0;
+    const ratio = Math.max(0.02, Math.min(1, (clientX - rect.left) / rect.width));
+    const halfStep = Math.ceil(ratio * 10) / 2;
+    return Math.max(0.5, Math.min(5, halfStep));
+  };
+
+  const triggerStarPop = (val: number) => {
+    const targetStar = Math.ceil(val);
+    setPoppedStar(targetStar);
+    setTimeout(() => {
+      setPoppedStar((curr) => (curr === targetStar ? null : curr));
+    }, 240);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.currentTarget.setPointerCapture?.(e.pointerId);
+    setIsDraggingStars(true);
+    const val = computeStarRatingFromClientX(e.clientX);
+    setHoverRating(null);
+    setRating(val);
+    triggerStarPop(val);
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    const val = computeStarRatingFromClientX(e.clientX);
+    if (isDraggingStars) {
+      if (val !== rating) {
+        setRating(val);
+        triggerStarPop(val);
+      }
+      setHoverRating(null);
+    } else if (e.pointerType === 'mouse') {
+      setHoverRating(val);
+    }
+  };
+
+  const handlePointerUp = () => {
+    setIsDraggingStars(false);
+  };
+
+  const goToStep2 = (overrideRating?: number) => {
+    if (typeof overrideRating === 'number') {
+      setRating(overrideRating);
+    }
+    setStepDirection('forward');
+    setStep(2);
+  };
+
+  const goBackToStep1 = () => {
+    setStepDirection('back');
+    setStep(1);
+  };
+
+  const resolveFinalDate = (): { watchedAt: string; undated: boolean } => {
+    if (dateChoice === 'unknown') {
+      return { watchedAt: todayStr, undated: true };
+    }
+    if (dateChoice === 'release') {
+      return { watchedAt: releaseDateIso, undated: false };
+    }
+    if (dateChoice === 'custom') {
+      return { watchedAt: customDate || todayStr, undated: false };
+    }
+    return { watchedAt: todayStr, undated: false };
+  };
+
+  const handleSaveWatch = async () => {
+    const { watchedAt, undated } = resolveFinalDate();
+
+    if (editingEntry && !editingEntry.isSeasonReview) {
+      await updateWatchEntry(editingEntry.id, {
+        watchedAt,
+        undated,
+        userRating: rating,
+        review: note.trim() || undefined,
+        seasonNumber: isTv ? seasonNumber : undefined,
+        episodeNumber: isTv ? episodeNumber : undefined,
+        episodeTitle: isTv ? resolvedEpisodeTitle : undefined,
+      });
+    } else {
+      await logWatchEntry({
+        mediaId: currentItem.id,
+        mediaTitle: currentItem.title,
+        mediaType: currentItem.mediaType,
+        posterUrl: currentItem.posterUrl,
+        releaseYear: currentItem.releaseYear,
+        watchedAt,
+        undated,
+        userRating: rating,
+        review: note.trim() || undefined,
+        isRewatch: false,
+        source: 'manual',
+        seasonNumber: isTv ? seasonNumber : undefined,
+        episodeNumber: isTv ? episodeNumber : undefined,
+        episodeTitle: isTv ? resolvedEpisodeTitle : undefined,
+      });
+    }
+
+    closeLogModal();
+    setNote('');
+  };
+
+  return (
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-150">
+      <div className="film-grain relative w-full sm:max-w-md max-h-[88vh] flex flex-col bg-[#0a0a0c] border-t sm:border border-white/[0.15] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden">
+        {/* Mobile Drag Handle */}
+        <div className="w-10 h-1 bg-white/20 rounded-full mx-auto mt-2.5 sm:hidden shrink-0" />
+
+        {/* Fixed Compact Header */}
+        <div className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-white/[0.08] bg-black/60">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src={currentItem.posterUrl}
+              alt={currentItem.title}
+              referrerPolicy="no-referrer"
+              className="w-10 h-14 object-cover bg-black border border-white/[0.15] rounded-lg shrink-0"
+              onError={(e) => {
+                const target = e.target as HTMLImageElement;
+                if (currentItem.imdbId && !target.src.includes('metahub.space')) {
+                  target.src = `https://images.metahub.space/poster/medium/${currentItem.imdbId}/img`;
+                }
+              }}
+            />
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 text-[11px] font-mono">
+                <span className="font-black text-[#F5C518] uppercase tracking-wider">
+                  {step === 1 ? 'Step 1 of 2' : 'Step 2 of 2'}
+                </span>
+                <span aria-hidden="true" className="text-white/25">·</span>
+                <span className="text-[#9BA1A6]">
+                  {step === 1 ? 'Rate This Watch' : 'When Did You Watch It?'}
+                </span>
+              </div>
+              <h3 className="text-base font-black text-white truncate mt-0.5">
+                {currentItem.title}
+              </h3>
+              <span className="text-xs text-[#F5C518]/90 font-mono block truncate">
+                {headerSubtitle}
+              </span>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={closeLogModal}
+            className="w-10 h-10 rounded-full bg-white/[0.06] hover:bg-[#F5C518] hover:text-black border border-white/[0.15] text-white flex items-center justify-center transition-colors shrink-0"
+            aria-label="Close log modal"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* STEP 1 — RATE THIS WATCH (Strict Step Isolation) */}
+        {step === 1 && (
+          <div
+            key="log-step-1"
+            className={`flex flex-col flex-1 min-h-0 ${
+              stepDirection === 'back' ? 'step-enter-left' : 'view-enter'
+            }`}
+          >
+            <div className="flex-1 overflow-y-auto p-5 space-y-5 no-scrollbar">
+              {/* Generic Diary Fallback Selector Only When Opened Without Title */}
+              {!selectedMedia && !editingEntry && mediaList.length > 0 && (
+                <div className="relative">
+                  <select
+                    value={currentItem.id}
+                    onChange={(e) => {
+                      const found = mediaList.find((m) => m.id === e.target.value);
+                      if (found) {
+                        setActiveMedia(found);
+                        setSeasonNumber(1);
+                        setEpisodeNumber(1);
+                      }
+                    }}
+                    aria-label="Choose title"
+                    className="appearance-none w-full pl-3.5 pr-9 py-2.5 bg-black border border-white/[0.15] rounded-xl text-white text-xs font-semibold focus:outline-none focus:border-[#F5C518] cursor-pointer"
+                  >
+                    {mediaList.map((m) => (
+                      <option key={m.id} value={m.id} className="bg-[#0a0a0c] text-white">
+                        {m.title} ({m.releaseYear})
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown className="w-4 h-4 text-[#9BA1A6] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
+                </div>
+              )}
+
+              {/* Focused 5-Star Half-Step Bar (0.5 to 5.0) */}
+              <div className="p-5 bg-black/80 border border-white/[0.1] rounded-2xl space-y-4 text-center">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold uppercase tracking-wider text-[#9BA1A6]">
+                    Your Rating
+                  </span>
+                  <span className="text-2xl font-black font-mono tabular-nums text-[#F5C518]">
+                    {displayRating > 0 ? `${displayRating.toFixed(1)} ★` : 'Tap a star'}
+                  </span>
+                </div>
+
+                <div
+                  ref={starTrackRef}
+                  onPointerDown={handlePointerDown}
+                  onPointerMove={handlePointerMove}
+                  onPointerUp={handlePointerUp}
+                  onPointerCancel={handlePointerUp}
+                  onMouseLeave={() => {
+                    if (!isDraggingStars) setHoverRating(null);
+                  }}
+                  role="slider"
+                  aria-label="Rate 0.5 to 5 stars"
+                  aria-valuemin={0}
+                  aria-valuemax={5}
+                  aria-valuenow={rating}
+                  className="touch-none select-none cursor-pointer flex items-center justify-between px-2 py-3 rounded-xl bg-[#0a0a0c] border border-white/[0.08]"
+                >
+                  {[1, 2, 3, 4, 5].map((starIndex) => {
+                    const halfVal = starIndex - 0.5;
+                    const isFull = displayRating >= starIndex;
+                    const isHalf = !isFull && displayRating >= halfVal;
+                    const isPopped = poppedStar === starIndex;
+
+                    return (
+                      <div
+                        key={starIndex}
+                        className={`relative w-12 h-12 flex items-center justify-center pointer-events-none transition-transform duration-200 ease-out ${
+                          isPopped
+                            ? 'star-pop-active'
+                            : isFull || isHalf
+                            ? 'scale-110'
+                            : 'scale-100'
+                        }`}
+                      >
+                        <Star className="w-9 h-9 text-white/15" />
+
+                        {(isFull || isHalf) && (
+                          <div
+                            className="absolute inset-0 flex items-center justify-center"
+                            style={isHalf ? { clipPath: 'inset(0 50% 0 0)' } : undefined}
+                          >
+                            <Star className="w-9 h-9 text-[#F5C518] fill-[#F5C518] drop-shadow-[0_0_12px_rgba(245,197,24,0.65)]" />
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <p className="text-[11px] text-[#9BA1A6]">
+                  Tap or slide across stars for half-star precision (0.5 – 5.0)
+                </p>
+              </div>
+
+              {/* Optional Short Note */}
+              <textarea
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Add a short note..."
+                rows={3}
+                className="w-full px-3.5 py-3 bg-black border border-white/[0.15] rounded-xl text-white text-sm placeholder:text-[#9BA1A6]/55 focus:outline-none focus:border-[#F5C518] resize-none"
+              />
+            </div>
+
+            {/* Step 1 Sticky Footer: Strictly Skip Rating + Next → */}
+            <div className="shrink-0 px-5 py-4 border-t border-white/[0.1] bg-[#0a0a0c] flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => goToStep2(0)}
+                className="h-11 px-4 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.12] text-xs font-bold text-[#9BA1A6] hover:text-white transition-colors whitespace-nowrap"
+              >
+                Skip Rating
+              </button>
+
+              <button
+                type="button"
+                onClick={() => goToStep2()}
+                className="flex-1 h-11 px-5 rounded-xl bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-xl transition-transform active:scale-[0.98]"
+              >
+                <span>Next</span>
+                <ChevronRight className="w-4 h-4 stroke-[3]" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 2 — WHEN DID YOU WATCH IT? (4 Big Clean One-Tap Cards) */}
+        {step === 2 && (
+          <div
+            key="log-step-2"
+            className="flex flex-col flex-1 min-h-0 step-enter-right"
+          >
+            <div className="flex-1 overflow-y-auto p-5 space-y-3 no-scrollbar">
+              {/* 1. Today */}
+              <button
+                type="button"
+                onClick={() => setDateChoice('today')}
+                className={`w-full p-4 rounded-2xl border text-left flex items-center justify-between gap-3 transition-all active:scale-[0.99] ${
+                  dateChoice === 'today'
+                    ? 'bg-[#F5C518]/12 border-[#F5C518] ring-1 ring-[#F5C518]/40'
+                    : 'bg-black border-white/[0.1] hover:border-white/[0.25]'
+                }`}
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                      dateChoice === 'today'
+                        ? 'bg-[#F5C518] text-black'
+                        : 'bg-white/[0.06] text-[#9BA1A6]'
+                    }`}
+                  >
+                    <Clock className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-sm font-black text-white block">Today</span>
+                    <span className="text-xs font-mono text-[#9BA1A6]">
+                      {formatDisplayDate(todayStr)}
+                    </span>
+                  </div>
+                </div>
+                {dateChoice === 'today' && <Check className="w-5 h-5 text-[#F5C518] stroke-[3]" />}
+              </button>
+
+              {/* 2. Release Date */}
+              <button
+                type="button"
+                onClick={() => setDateChoice('release')}
+                className={`w-full p-4 rounded-2xl border text-left flex items-center justify-between gap-3 transition-all active:scale-[0.99] ${
+                  dateChoice === 'release'
+                    ? 'bg-[#F5C518]/12 border-[#F5C518] ring-1 ring-[#F5C518]/40'
+                    : 'bg-black border-white/[0.1] hover:border-white/[0.25]'
+                }`}
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                      dateChoice === 'release'
+                        ? 'bg-[#F5C518] text-black'
+                        : 'bg-white/[0.06] text-[#9BA1A6]'
+                    }`}
+                  >
+                    <Sparkles className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-sm font-black text-white block">Release Date</span>
+                    <span className="text-xs font-mono text-[#9BA1A6]">
+                      {formatDisplayDate(releaseDateIso)}
+                    </span>
+                  </div>
+                </div>
+                {dateChoice === 'release' && (
+                  <Check className="w-5 h-5 text-[#F5C518] stroke-[3]" />
+                )}
+              </button>
+
+              {/* 3. Pick a Date */}
+              <div
+                onClick={() => setDateChoice('custom')}
+                className={`w-full p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+                  dateChoice === 'custom'
+                    ? 'bg-[#F5C518]/12 border-[#F5C518] ring-1 ring-[#F5C518]/40'
+                    : 'bg-black border-white/[0.1] hover:border-white/[0.25]'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div
+                      className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                        dateChoice === 'custom'
+                          ? 'bg-[#F5C518] text-black'
+                          : 'bg-white/[0.06] text-[#9BA1A6]'
+                      }`}
+                    >
+                      <Calendar className="w-5 h-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <span className="text-sm font-black text-white block">Pick a Date</span>
+                      <span className="text-xs font-mono text-[#9BA1A6]">
+                        {dateChoice === 'custom'
+                          ? formatDisplayDate(customDate)
+                          : 'Select from calendar'}
+                      </span>
+                    </div>
+                  </div>
+                  {dateChoice === 'custom' && (
+                    <Check className="w-5 h-5 text-[#F5C518] stroke-[3]" />
+                  )}
+                </div>
+
+                {dateChoice === 'custom' && (
+                  <div className="mt-3 pt-3 border-t border-white/[0.08]">
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        dateInputRef.current?.showPicker?.();
+                      }}
+                      className="relative w-full px-3.5 py-2.5 bg-[#0a0a0c] border border-white/[0.15] rounded-xl text-white text-xs font-mono flex items-center justify-between"
+                    >
+                      <span>{formatDisplayDate(customDate)}</span>
+                      <Calendar className="w-4 h-4 text-[#F5C518]" />
+                      <input
+                        ref={dateInputRef}
+                        type="date"
+                        aria-label="Pick watch date"
+                        value={customDate}
+                        onChange={(e) => setCustomDate(e.target.value)}
+                        className="absolute inset-0 w-full h-full opacity-0 cursor-pointer [color-scheme:dark]"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {/* 4. Unknown Date */}
+              <button
+                type="button"
+                onClick={() => setDateChoice('unknown')}
+                className={`w-full p-4 rounded-2xl border text-left flex items-center justify-between gap-3 transition-all active:scale-[0.99] ${
+                  dateChoice === 'unknown'
+                    ? 'bg-[#F5C518]/12 border-[#F5C518] ring-1 ring-[#F5C518]/40'
+                    : 'bg-black border-white/[0.1] hover:border-white/[0.25]'
+                }`}
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div
+                    className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
+                      dateChoice === 'unknown'
+                        ? 'bg-[#F5C518] text-black'
+                        : 'bg-white/[0.06] text-[#9BA1A6]'
+                    }`}
+                  >
+                    <HelpCircle className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <span className="text-sm font-black text-white block">Unknown Date</span>
+                    <span className="text-xs text-[#9BA1A6]">
+                      Mark watched without a Diary date
+                    </span>
+                  </div>
+                </div>
+                {dateChoice === 'unknown' && (
+                  <Check className="w-5 h-5 text-[#F5C518] stroke-[3] shrink-0" />
+                )}
+              </button>
+            </div>
+
+            {/* Step 2 Sticky Footer: ← Back + ✓ Save Watch */}
+            <div className="shrink-0 px-5 py-4 border-t border-white/[0.1] bg-[#0a0a0c] flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={goBackToStep1}
+                className="h-11 px-4 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.12] text-xs font-bold text-[#9BA1A6] hover:text-white flex items-center gap-1 transition-colors whitespace-nowrap"
+              >
+                <ChevronLeft className="w-4 h-4" />
+                <span>Back</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSaveWatch}
+                className="flex-1 h-11 px-5 rounded-xl bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl transition-transform active:scale-[0.98]"
+              >
+                <Check className="w-4 h-4 stroke-[3]" />
+                <span>Save Watch</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

@@ -1,0 +1,64 @@
+import React from 'react';
+import { AppProvider, useApp } from './context/AppContext';
+import { Navbar } from './components/Navbar';
+import { DiscoverView } from './pages/DiscoverView';
+import { SearchView } from './pages/SearchView';
+import { DiaryView } from './pages/DiaryView';
+import { WatchlistView } from './pages/WatchlistView';
+import { ListsView } from './pages/ListsView';
+import { ProfileView } from './pages/ProfileView';
+
+import { MediaDetailModal } from './components/MediaDetailModal';
+import { ActorProfileModal } from './components/ActorProfileModal';
+import { LogWatchModal } from './components/LogWatchModal';
+import { SettingsModal } from './components/SettingsModal';
+import { ProfileShowcaseModal } from './components/ProfileShowcaseModal';
+import { ThemeSelectorModal } from './components/ThemeSelectorModal';
+import { AuthModal } from './components/AuthModal';
+
+const AppContent: React.FC = () => {
+  const { currentView, currentUser } = useApp();
+
+  const theme = currentUser.themeGradient;
+  const fallbackBg = `radial-gradient(ellipse 95% 55% at 50% -10%, ${theme.from || '#172554'}aa 0%, ${(theme.via || theme.from || '#312e81')}48 45%, transparent 78%), linear-gradient(180deg, ${theme.from || '#172554'}38 0%, ${theme.to || '#000000'} 68%, #000000 100%)`;
+
+  return (
+    <div className="min-h-screen flex flex-col bg-[#000000] text-white relative selection:bg-[#F5C518] selection:text-black">
+      {/* Global Atmosphere Gradient Layer driven by --bg-gradient */}
+      <div
+        className="fixed inset-0 pointer-events-none transition-all duration-700 z-0"
+        style={{ background: `var(--bg-gradient, ${fallbackBg})` }}
+      />
+
+      {/* Top Minimal Navigation Bar */}
+      <Navbar />
+
+      {/* Main Viewport Container with pt-24 top offset and pb-28 mobile clearance for floating pill */}
+      <main className="relative z-10 flex-1 min-w-0 pt-24 pb-28 md:pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
+        {currentView === 'discover' && <DiscoverView />}
+        {currentView === 'search' && <SearchView />}
+        {currentView === 'diary' && <DiaryView />}
+        {currentView === 'watchlist' && <WatchlistView />}
+        {currentView === 'lists' && <ListsView />}
+        {currentView === 'profile' && <ProfileView />}
+      </main>
+
+      {/* Global Interactive Modals */}
+      <MediaDetailModal />
+      <ActorProfileModal />
+      <LogWatchModal />
+      <SettingsModal />
+      <ProfileShowcaseModal />
+      <ThemeSelectorModal />
+      <AuthModal />
+    </div>
+  );
+};
+
+export default function App() {
+  return (
+    <AppProvider>
+      <AppContent />
+    </AppProvider>
+  );
+}

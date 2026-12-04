@@ -1,0 +1,151 @@
+import React from 'react';
+import { Check, Bookmark, Plus } from 'lucide-react';
+import { MediaItem } from '../types';
+import { useApp } from '../context/AppContext';
+import { ImdbBadge, RottenTomatoesBadge } from './RatingBadges';
+
+interface MediaCardProps {
+  media: MediaItem;
+  onSelect?: (media: MediaItem) => void;
+}
+
+export const MediaCard: React.FC<MediaCardProps> = ({ media, onSelect }) => {
+  const { openMediaDetail, toggleWatchlist, isInWatchlist, isWatched, openLogModal } = useApp();
+
+  const inWatchlist = isInWatchlist(media.id);
+  const watched = isWatched(media.id);
+
+  const imdbScore = media.imdbRating || media.rating || 8.0;
+  const rtScore = media.rottenTomatoes || Math.min(99, Math.max(68, Math.round(imdbScore * 10.2 - 2)));
+
+  const handleOpen = () => {
+    if (onSelect) {
+      onSelect(media);
+    } else {
+      openMediaDetail(media);
+    }
+  };
+
+  return (
+    <div
+      onClick={handleOpen}
+      role="button"
+      tabIndex={0}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handleOpen();
+        }
+      }}
+      className="group relative flex flex-col bg-[#0a0a0c] border border-white/[0.08] hover:border-[#F5C518]/60 hover:shadow-[0_12px_32px_-8px_rgba(245,197,24,0.14)] transition-all duration-200 ease-out hover:-translate-y-0.5 cursor-pointer text-left"
+    >
+      {/* Edge-to-Edge Poster Image Container (2:3 Aspect Ratio) */}
+      <div className="relative w-full aspect-[2/3] bg-black overflow-hidden select-none">
+        <img
+          src={media.posterUrl}
+          alt={media.title}
+          referrerPolicy="no-referrer"
+          loading="lazy"
+          decoding="async"
+          draggable={false}
+          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 ease-out"
+          onError={(e) => {
+            const target = e.target as HTMLImageElement;
+            if (media.imdbId && media.imdbId.startsWith('tt') && !target.src.includes('metahub.space')) {
+              target.src = `https://images.metahub.space/poster/medium/${media.imdbId}/img`;
+            }
+          }}
+        />
+
+        {/* Subtle Dark Gradient Scrim on hover */}
+        <div className="hidden md:block absolute inset-0 bg-gradient-to-t from-black/95 via-black/25 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 ease-out pointer-events-none" />
+
+        {/* Subtle FILM / SERIES Pill Badge (Top-Left) */}
+        <div className="absolute top-2 left-2 z-10 flex items-center gap-1.5 pointer-events-none">
+          <span
+            className={`px-2 py-0.5 rounded-full text-[9px] font-black tracking-widest uppercase backdrop-blur-md border ${
+              media.mediaType === 'tv'
+                ? 'bg-black/80 text-[#F5C518] border-[#F5C518]/30'
+                : 'bg-black/80 text-white/90 border-white/15'
+            }`}
+          >
+            {media.mediaType === 'tv' ? 'SERIES' : 'FILM'}
+          </span>
+          {watched && (
+            <span
+              className="w-5 h-5 rounded-full bg-[#F5C518] text-black flex items-center justify-center shadow"
+              title="Watched"
+            >
+              <Check className="w-3 h-3 stroke-[3]" />
+            </span>
+          )}
+        </div>
+
+        {/* Top-Right + Quick-Log Icon (Always isolated from card click via stopPropagation) */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            openLogModal(media);
+          }}
+          title="Quick Log"
+          aria-label={`Log ${media.title}`}
+          className="absolute top-2 right-2 z-20 w-7 h-7 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-[#F5C518] hover:bg-[#F5C518] hover:text-black md:opacity-0 md:group-hover:opacity-100 flex items-center justify-center shadow-lg active:scale-90 transition-all"
+        >
+          <Plus className="w-3.5 h-3.5 stroke-[2.75]" />
+        </button>
+
+        {/* Desktop Hover Quick-Action Overlay */}
+        <div className="hidden md:flex absolute bottom-2.5 left-2.5 right-2.5 z-20 items-center justify-between gap-2 opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-200 ease-out">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleWatchlist(media.id);
+            }}
+            className={`w-8 h-8 flex items-center justify-center border backdrop-blur-md transition-colors ${
+              inWatchlist
+                ? 'bg-[#F5C518] border-[#F5C518] text-black'
+                : 'bg-black/80 border-white/20 text-white hover:border-[#F5C518] hover:text-[#F5C518]'
+            }`}
+            title={inWatchlist ? 'Remove from Watchlist' : 'Save to Watchlist'}
+            aria-label="Toggle Watchlist"
+          >
+            <Bookmark className={`w-3.5 h-3.5 ${inWatchlist ? 'fill-current' : ''}`} />
+          </button>
+
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              openLogModal(media);
+            }}
+            title="Log as Watched"
+            className="flex-1 py-1.5 px-2.5 bg-[#F5C518] hover:bg-amber-400 text-black text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 shadow-xl active:scale-95 transition-colors"
+          >
+            <Plus className="w-3 h-3 stroke-[3]" />
+            <span>Log</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Metadata & Ratings cleanly below poster */}
+      <div className="p-3 flex flex-col justify-between flex-1 bg-[#0a0a0c]">
+        <div>
+          <h4 className="text-xs sm:text-sm font-semibold text-white line-clamp-1 group-hover:text-[#F5C518] transition-colors tracking-tight">
+            {media.title}
+          </h4>
+          <span className="text-[11px] text-[#9BA1A6] font-mono tabular-nums block mt-0.5">
+            {media.releaseYear}
+          </span>
+        </div>
+
+        {/* Vector IMDb & Rotten Tomatoes Badges Below Poster */}
+        <div className="flex items-center justify-between gap-1.5 mt-2.5 pt-2 border-t border-white/[0.06]">
+          <ImdbBadge score={imdbScore} size="xs" />
+          <RottenTomatoesBadge score={rtScore} size="xs" />
+        </div>
+      </div>
+    </div>
+  );
+};

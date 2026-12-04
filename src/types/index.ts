@@ -1,0 +1,224 @@
+export type MediaType = 'movie' | 'tv';
+
+export type HistorySource =
+  | 'theater'
+  | 'netflix'
+  | 'max'
+  | 'prime'
+  | 'apple'
+  | 'disney'
+  | 'physical'
+  | 'other'
+  | 'manual'
+  | 'stremio'
+  | 'trakt'
+  | 'letterboxd';
+
+export interface CastMember {
+  id: string;
+  name: string;
+  character: string;
+  photoUrl: string;
+  episodeCount?: number;
+}
+
+export interface Episode {
+  id: string;
+  title: string;
+  season: number;
+  episodeNumber: number;
+  overview?: string;
+  thumbnail?: string;
+  released?: string;
+  runtimeMinutes?: number;
+  voteAverage?: number;
+}
+
+export interface SeasonSummary {
+  seasonNumber: number;
+  name: string;
+  episodeCount: number;
+  airDate?: string;
+  posterUrl?: string;
+}
+
+export interface MediaItem {
+  id: string;
+  tmdbId: number;
+  imdbId?: string;
+  title: string;
+  mediaType: MediaType;
+  releaseYear: number;
+  releaseDate?: string;
+  runtimeMinutes: number;
+  genres: string[];
+  director: string;
+  overview: string;
+  posterUrl: string;
+  backdropUrl: string;
+  logoUrl?: string;
+  rating: number; // 0-10 score
+  voteCount: number;
+  // Live Ratings
+  imdbRating?: number; // e.g. 8.6
+  imdbVotes?: string; // e.g. "540,000"
+  rottenTomatoes?: number; // e.g. 92 (%)
+  rottenTomatoesAudience?: number; // e.g. 95 (%)
+  metacritic?: number; // e.g. 79
+  trailerYoutubeId: string;
+  streamingPlatforms: string[];
+  cast: CastMember[];
+  seasonsCount?: number;
+  episodesCount?: number;
+  episodes?: Episode[];
+  seasons?: SeasonSummary[];
+  dataSource?: 'tmdb' | 'demo';
+  hydrated?: boolean;
+}
+
+export interface ActorProfile {
+  id: string;
+  personId?: string;
+  name: string;
+  photoUrl: string;
+  biography: string;
+  birthday: string;
+  placeOfBirth: string;
+  knownFor: string;
+  primaryCraft?: string;
+  isLoading?: boolean;
+  roles: {
+    mediaId: string;
+    mediaTitle: string;
+    mediaType: MediaType;
+    character: string;
+    creditType?: 'cast' | 'crew';
+    job?: string;
+    year: number;
+    posterUrl: string;
+    rating: number;
+    imdbRating?: number;
+    rottenTomatoes?: number;
+    popularity?: number;
+    voteCount?: number;
+  }[];
+}
+
+export interface WatchHistoryEntry {
+  id: string;
+  mediaId: string;
+  mediaTitle: string;
+  mediaType: MediaType;
+  posterUrl: string;
+  releaseYear: number;
+  watchedAt: string; // ISO date string YYYY-MM-DD (or empty string when undated)
+  undated?: boolean;
+  userRating: number; // 0 (unrated) or 0.5-5.0 stars (supports legacy up to 10)
+  imdbRating?: number;
+  rottenTomatoes?: number;
+  review?: string;
+  hasSpoilers?: boolean;
+  isRewatch: boolean;
+  source: HistorySource;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  episodeTitle?: string;
+  isSeasonReview?: boolean;
+}
+
+export interface CustomList {
+  id: string;
+  userId?: string;
+  title: string;
+  description: string;
+  isRanked: boolean;
+  mediaIds: string[];
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface CommunityReview {
+  id: string;
+  mediaId: string;
+  userId: string;
+  authorName: string;
+  authorHandle?: string;
+  authorAvatar: string;
+  rating: number;
+  content: string;
+  hasSpoilers: boolean;
+  seasonNumber?: number;
+  createdAt: string;
+  likes: number;
+}
+
+export interface UserProfile {
+  id: string;
+  name: string;
+  handle: string;
+  email: string;
+  avatarUrl: string;
+  bannerUrl: string;
+  bio: string;
+  themeGradient: {
+    name: string;
+    from: string;
+    via?: string;
+    to: string;
+  };
+  favoriteFourIds: string[]; // 4 media IDs
+  customLists?: CustomList[];
+  stats: {
+    totalFilms: number;
+    totalShows: number;
+    totalHours: number;
+    averageRating: number;
+  };
+}
+
+export interface PublicMemberSummary {
+  uid: string;
+  displayName: string;
+  handle: string;
+  photoURL: string;
+  bio: string;
+  favoriteIds: string[];
+}
+
+export type FriendshipStatus = 'pending' | 'accepted' | 'declined';
+
+export interface Friendship {
+  id: string;
+  users: string[];
+  requesterId: string;
+  recipientId: string;
+  requesterName: string;
+  requesterHandle: string;
+  requesterAvatar: string;
+  recipientName: string;
+  recipientHandle: string;
+  recipientAvatar: string;
+  status: FriendshipStatus;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface FriendActivity {
+  id: string;
+  friendId: string;
+  friendName: string;
+  friendHandle?: string;
+  friendAvatar: string;
+  mediaId: string;
+  mediaTitle: string;
+  mediaType: MediaType;
+  posterUrl: string;
+  releaseYear: number;
+  rating: number;
+  imdbRating?: number;
+  rottenTomatoes?: number;
+  review?: string;
+  watchedAt: string;
+  likes: number;
+  commentsCount: number;
+}

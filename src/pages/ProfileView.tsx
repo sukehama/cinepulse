@@ -1,0 +1,1090 @@
+import React, { useState, useEffect } from 'react';
+import {
+  Download,
+  Edit3,
+  Star,
+  Film,
+  Tv,
+  Clock,
+  Heart,
+  Plus,
+  ListOrdered,
+  X,
+  Search,
+  RefreshCw,
+  Trash2,
+  ExternalLink,
+  Check,
+  Users,
+  UserPlus,
+  UserCheck,
+  UserX,
+  Clock as ClockIcon,
+  LogIn,
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { ImdbBadge } from '../components/RatingBadges';
+import { PublicMemberSummary } from '../types';
+
+export const ProfileView: React.FC = () => {
+  const {
+    currentUser,
+    updateProfile,
+    setShowcaseModalOpen,
+    getMediaById,
+    mediaList,
+    openMediaDetail,
+    fetchAndOpenMediaById,
+    watchHistory,
+    saveFavoriteFour,
+    customLists,
+    setCurrentView,
+    searchUniversalCatalog,
+    firebaseUser,
+    setAuthModalOpen,
+    acceptedFriends,
+    incomingFriendRequests,
+    outgoingFriendRequests,
+    communityMembers,
+    searchCommunityMembers,
+    getFriendshipWithUser,
+    sendFriendRequest,
+    respondToFriendRequest,
+    removeFriend,
+  } = useApp();
+
+  const [activeSubTab, setActiveSubTab] = useState<'overview' | 'lists' | 'diary' | 'friends'>('overview');
+  const [isEditing, setIsEditing] = useState(false);
+  const [name, setName] = useState(currentUser.name);
+  const [handleInput, setHandleInput] = useState(currentUser.handle);
+  const [bio, setBio] = useState(currentUser.bio);
+  const [avatarUrl, setAvatarUrl] = useState(currentUser.avatarUrl);
+  const [bannerUrl, setBannerUrl] = useState(currentUser.bannerUrl);
+
+  // Friends search state
+  const [friendSearchQuery, setFriendSearchQuery] = useState('');
+  const [friendSearchResults, setFriendSearchResults] = useState<PublicMemberSummary[]>([]);
+  const [isSearchingFriends, setIsSearchingFriends] = useState(false);
+
+  // Top 4 Favorites interactive state
+  const [isFavoritePickerOpen, setIsFavoritePickerOpen] = useState(false);
+  const [favSearchQuery, setFavSearchQuery] = useState('');
+  const [draftFavorites, setDraftFavorites] = useState<string[]>([]);
+  const [activeSlotTarget, setActiveSlotTarget] = useState<number | null>(null);
+  const [selectedSlotIdx, setSelectedSlotIdx] = useState<number | null>(null);
+  const [pickerWarning, setPickerWarning] = useState<string | null>(null);
+
+  useEffect(() => {
+    setName(currentUser.name);
+    setHandleInput(currentUser.handle);
+    setBio(currentUser.bio);
+    setAvatarUrl(currentUser.avatarUrl);
+    setBannerUrl(currentUser.bannerUrl);
+  }, [currentUser]);
+
+  useEffect(() => {
+    if (activeSubTab !== 'friends' || !firebaseUser) return;
+    let cancelled = false;
+    setIsSearchingFriends(true);
+    const t = setTimeout(() => {
+      searchCommunityMembers(friendSearchQuery)
+        .then((res) => {
+          if (!cancelled) setFriendSearchResults(res);
+        })
+        .finally(() => {
+          if (!cancelled) setIsSearchingFriends(false);
+        });
+    }, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [activeSubTab, friendSearchQuery, firebaseUser]);
+
+  const favoriteIds = (currentUser.favoriteFourIds || []).slice(0, 4);
+
+  const openFavoritePicker = (slotIdx: number | null = null) => {
+    setDraftFavorites([...favoriteIds]);
+    setActiveSlotTarget(slotIdx);
+    setSelectedSlotIdx(null);
+    setPickerWarning(null);
+    setFavSearchQuery('');
+    setIsFavoritePickerOpen(true);
+  };
+
+  const handleToggleDraftFavorite = (mediaId: string) => {
+    setPickerWarning(null);
+    setDraftFavorites((prev) => {
+      if (prev.includes(mediaId)) {
+        return prev.filter((id) => id !== mediaId);
+      }
+      if (prev.length < 4) {
+        if (activeSlotTarget !== null && activeSlotTarget < prev.length) {
+          const next = [...prev];
+          next.splice(activeSlotTarget, 1, mediaId);
+          setActiveSlotTarget(null);
+          return next.slice(0, 4);
+        }
+        return [...prev, mediaId];
+      }
+      // 4/4 full: if user explicitly opened Swap on a slot, replace that slot cleanly
+      if (activeSlotTarget !== null && activeSlotTarget >= 0 && activeSlotTarget < 4) {
+        const next = [...prev];
+        next[activeSlotTarget] = mediaId;
+        setActiveSlotTarget(null);
+        return next;
+      }
+      setPickerWarning('All 4 slots are filled. Tap a selected title to deselect it first.');
+      return prev;
+    });
+  };
+
+  const handleSaveTopFour = async () => {
+    await saveFavoriteFour(draftFavorites);
+    setIsFavoritePickerOpen(false);
+    setActiveSlotTarget(null);
+    setPickerWarning(null);
+  };
+
+  const handleRemoveSlot = async (slotIdx: number) => {
+    const targetId = favoriteIds[slotIdx];
+    if (!targetId) return;
+    await saveFavoriteFour(favoriteIds.filter((id) => id !== targetId));
+    setSelectedSlotIdx(null);
+  };
+
+  const handleSaveProfile = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanedHandle = handleInput.trim().replace(/\s+/g, '');
+    const formattedHandle = cleanedHandle
+      ? cleanedHandle.startsWith('@')
+        ? cleanedHandle
+        : `@${cleanedHandle}`
+      : currentUser.handle;
+
+    updateProfile({
+      name: name.trim() || currentUser.name,
+      handle: formattedHandle,
+      bio: bio.trim(),
+      avatarUrl: avatarUrl.trim() || currentUser.avatarUrl,
+      bannerUrl: bannerUrl.trim() || currentUser.bannerUrl,
+    });
+    setIsEditing(false);
+  };
+
+  const pickerResults = favSearchQuery.trim()
+    ? mediaList.filter((m) =>
+        m.title.toLowerCase().includes(favSearchQuery.trim().toLowerCase())
+      )
+    : mediaList.slice(0, 12);
+
+  useEffect(() => {
+    if (!isFavoritePickerOpen || favSearchQuery.trim().length < 2) return;
+    const t = setTimeout(() => {
+      searchUniversalCatalog(favSearchQuery.trim());
+    }, 250);
+    return () => clearTimeout(t);
+  }, [favSearchQuery, isFavoritePickerOpen]);
+
+  return (
+    <div className="space-y-8 view-enter">
+      {/* WIDE CINEMATIC BANNER HEADER */}
+      <section className="relative overflow-hidden bg-[#0a0a0c] border border-white/[0.08]">
+        <div className="relative h-48 sm:h-64 md:h-72 w-full overflow-hidden bg-black">
+          <img
+            src={currentUser.bannerUrl}
+            alt="Profile Banner"
+            referrerPolicy="no-referrer"
+            className="w-full h-full object-cover object-center opacity-65"
+            onError={(e) => {
+              (e.target as HTMLImageElement).src =
+                'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=1200&q=80';
+            }}
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0c] via-[#0a0a0c]/40 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[#0a0a0c]/80 via-transparent to-[#0a0a0c]/80" />
+        </div>
+
+        <div className="relative px-5 sm:px-8 pb-8 pt-0 -mt-16 sm:-mt-20 flex flex-col md:flex-row items-center md:items-end justify-between gap-6">
+          <div className="flex flex-col sm:flex-row items-center md:items-end gap-5 text-center sm:text-left">
+            <div className="relative shrink-0">
+              <img
+                src={currentUser.avatarUrl}
+                alt={currentUser.name}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  const target = e.target as HTMLImageElement;
+                  target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(currentUser.name)}&background=18181b&color=F5C518&size=256&bold=true`;
+                }}
+                className="w-28 h-28 sm:w-32 sm:h-32 object-cover border-4 border-[#0a0a0c] bg-black shadow-2xl"
+              />
+            </div>
+
+            <div>
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 mb-1">
+                <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
+                  {currentUser.name}
+                </h1>
+                <span className="text-xs text-[#9BA1A6] font-mono">{currentUser.handle}</span>
+              </div>
+              <p className="text-xs sm:text-sm text-[#9BA1A6] max-w-xl leading-relaxed">
+                {currentUser.bio}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-center gap-2.5 shrink-0">
+            <button
+              onClick={() => setShowcaseModalOpen(true)}
+              className="py-2.5 px-4 bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-transform active:scale-95 shadow-lg shadow-amber-500/10"
+            >
+              <Download className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>Export Showcase</span>
+            </button>
+
+            <button
+              onClick={() => setIsEditing(!isEditing)}
+              className="py-2.5 px-4 bg-white/[0.06] hover:bg-white/[0.12] text-white border border-white/[0.15] font-semibold text-xs flex items-center gap-2 transition-colors"
+            >
+              <Edit3 className="w-3.5 h-3.5 text-[#F5C518]" />
+              <span>{isEditing ? 'Cancel Edit' : 'Edit Profile'}</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Profile Inline Editor */}
+        {isEditing && (
+          <form
+            onSubmit={handleSaveProfile}
+            className="p-6 bg-black border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 gap-4 view-enter"
+          >
+            <div>
+              <label className="text-xs text-[#9BA1A6] font-semibold block mb-1 uppercase tracking-wider">
+                Display Name
+              </label>
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                className="w-full bg-[#0a0a0c] border border-white/[0.15] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#F5C518]"
+                placeholder="Your Name"
+              />
+            </div>
+
+            <div>
+              <label className="text-xs text-[#9BA1A6] font-semibold block mb-1 uppercase tracking-wider">
+                @Username Handle
+              </label>
+              <input
+                type="text"
+                value={handleInput}
+                onChange={(e) => setHandleInput(e.target.value)}
+                className="w-full bg-[#0a0a0c] border border-white/[0.15] px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-[#F5C518]"
+                placeholder="@cinephile"
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="text-xs text-[#9BA1A6] font-semibold block mb-1 uppercase tracking-wider">
+                Avatar Image URL
+              </label>
+              <input
+                type="url"
+                value={avatarUrl}
+                onChange={(e) => setAvatarUrl(e.target.value)}
+                className="w-full bg-[#0a0a0c] border border-white/[0.15] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#F5C518]"
+                placeholder="https://..."
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="text-xs text-[#9BA1A6] font-semibold block mb-1 uppercase tracking-wider">
+                Banner Background URL
+              </label>
+              <input
+                type="url"
+                value={bannerUrl}
+                onChange={(e) => setBannerUrl(e.target.value)}
+                className="w-full bg-[#0a0a0c] border border-white/[0.15] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#F5C518]"
+                placeholder="https://images.unsplash.com/..."
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="text-xs text-[#9BA1A6] font-semibold block mb-1 uppercase tracking-wider">
+                Bio / Film Manifesto
+              </label>
+              <textarea
+                value={bio}
+                onChange={(e) => setBio(e.target.value)}
+                rows={2}
+                className="w-full bg-[#0a0a0c] border border-white/[0.15] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#F5C518]"
+                placeholder="Share your taste in cinema..."
+              />
+            </div>
+
+            <div className="sm:col-span-2 flex justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setIsEditing(false)}
+                className="px-4 py-2 text-xs text-[#9BA1A6] hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-6 py-2 bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider"
+              >
+                Save Profile
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
+
+      {/* ZERO-STATE INTEGRITY STATISTICAL STRIP */}
+      <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
+        <div className="p-4 bg-[#0a0a0c] border border-white/[0.08]">
+          <div className="flex items-center gap-2 text-xs text-[#9BA1A6] uppercase tracking-wider font-semibold">
+            <Film className="w-3.5 h-3.5 text-[#F5C518]" />
+            <span>Films Logged</span>
+          </div>
+          <span className="text-2xl sm:text-3xl font-black text-white font-mono mt-1 block tabular-nums">
+            {currentUser.stats.totalFilms}
+          </span>
+        </div>
+
+        <div className="p-4 bg-[#0a0a0c] border border-white/[0.08]">
+          <div className="flex items-center gap-2 text-xs text-[#9BA1A6] uppercase tracking-wider font-semibold">
+            <Tv className="w-3.5 h-3.5 text-amber-200" />
+            <span>TV Series</span>
+          </div>
+          <span className="text-2xl sm:text-3xl font-black text-white font-mono mt-1 block tabular-nums">
+            {currentUser.stats.totalShows}
+          </span>
+        </div>
+
+        <div className="p-4 bg-[#0a0a0c] border border-white/[0.08]">
+          <div className="flex items-center gap-2 text-xs text-[#9BA1A6] uppercase tracking-wider font-semibold">
+            <Clock className="w-3.5 h-3.5 text-[#F5C518]" />
+            <span>Hours Watched</span>
+          </div>
+          <span className="text-2xl sm:text-3xl font-black text-white font-mono mt-1 block tabular-nums">
+            {currentUser.stats.totalHours}h
+          </span>
+        </div>
+
+        <div className="p-4 bg-[#0a0a0c] border border-white/[0.08]">
+          <div className="flex items-center gap-2 text-xs text-[#9BA1A6] uppercase tracking-wider font-semibold">
+            <Star className="w-3.5 h-3.5 text-[#F5C518] fill-current" />
+            <span>Average Rating</span>
+          </div>
+          <span className="text-2xl sm:text-3xl font-black text-white font-mono mt-1 block tabular-nums">
+            {currentUser.stats.averageRating ? currentUser.stats.averageRating.toFixed(1) : '—'}
+          </span>
+        </div>
+      </section>
+
+      {/* PROFILE SUB-TABS: Overview & Top 4 | Friends & Community | Lists | Diary */}
+      <div className="flex items-center gap-1 p-1 bg-[#0a0a0c] border border-white/[0.08] overflow-x-auto no-scrollbar max-w-full w-fit">
+        <button
+          onClick={() => setActiveSubTab('overview')}
+          className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+            activeSubTab === 'overview'
+              ? 'bg-[#F5C518] text-black'
+              : 'text-[#9BA1A6] hover:text-white'
+          }`}
+        >
+          Overview &amp; Top 4
+        </button>
+        <button
+          onClick={() => setActiveSubTab('friends')}
+          className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+            activeSubTab === 'friends'
+              ? 'bg-[#F5C518] text-black'
+              : 'text-[#9BA1A6] hover:text-white'
+          }`}
+        >
+          <span>Friends ({acceptedFriends.length})</span>
+          {incomingFriendRequests.length > 0 && (
+            <span
+              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
+                activeSubTab === 'friends'
+                  ? 'bg-black text-[#F5C518]'
+                  : 'bg-[#F5C518] text-black'
+              }`}
+            >
+              {incomingFriendRequests.length}
+            </span>
+          )}
+        </button>
+        <button
+          onClick={() => setActiveSubTab('lists')}
+          className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+            activeSubTab === 'lists'
+              ? 'bg-[#F5C518] text-black'
+              : 'text-[#9BA1A6] hover:text-white'
+          }`}
+        >
+          Lists ({customLists.length})
+        </button>
+        <button
+          onClick={() => setActiveSubTab('diary')}
+          className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+            activeSubTab === 'diary'
+              ? 'bg-[#F5C518] text-black'
+              : 'text-[#9BA1A6] hover:text-white'
+          }`}
+        >
+          Recent Diary ({watchHistory.length})
+        </button>
+      </div>
+
+      {/* SUB-TAB 1: TOP 4 SHOWCASE */}
+      {activeSubTab === 'overview' && (
+        <section className="space-y-4 view-enter">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <Heart className="w-4 h-4 text-[#F5C518] fill-current" />
+                <h3 className="text-base sm:text-lg font-bold text-white tracking-tight uppercase">
+                  Top 4 Showcase
+                </h3>
+              </div>
+              <p className="text-xs text-[#9BA1A6] mt-0.5">
+                Tap any slot to add, swap, remove, or inspect your signature favorites
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <span className="text-xs text-[#9BA1A6] font-mono">
+                {favoriteIds.length} / 4 Selected
+              </span>
+              <button
+                type="button"
+                onClick={() => openFavoritePicker(null)}
+                className="px-3 py-1.5 bg-white/[0.06] hover:bg-[#F5C518] hover:text-black text-white border border-white/[0.12] text-[11px] font-bold uppercase tracking-wider transition-colors"
+              >
+                Edit Top 4
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
+            {[0, 1, 2, 3].map((slotIdx) => {
+              const slotMediaId = favoriteIds[slotIdx];
+              const media = slotMediaId ? getMediaById(slotMediaId) : undefined;
+              const isSlotMenuOpen = selectedSlotIdx === slotIdx;
+
+              if (media) {
+                return (
+                  <div
+                    key={`${media.id}_${slotIdx}`}
+                    onClick={() =>
+                      setSelectedSlotIdx((curr) => (curr === slotIdx ? null : slotIdx))
+                    }
+                    className={`group relative aspect-[2/3] bg-black border cursor-pointer overflow-hidden transition-all duration-200 ${
+                      isSlotMenuOpen
+                        ? 'border-[#F5C518] ring-1 ring-[#F5C518]'
+                        : 'border-white/[0.08] hover:border-[#F5C518]'
+                    }`}
+                  >
+                    <img
+                      src={media.posterUrl}
+                      alt={media.title}
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                    />
+
+                    {/* Slot Number Badge */}
+                    <span className="absolute top-2 left-2 px-2 py-0.5 bg-black/85 backdrop-blur-md border border-white/15 text-[10px] font-mono font-black text-[#F5C518]">
+                      #{slotIdx + 1}
+                    </span>
+
+                    {/* Hover gradient metadata on desktop */}
+                    {!isSlotMenuOpen && (
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/90 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity p-3 flex flex-col justify-end gap-1">
+                        <span className="text-xs font-bold text-white block truncate">
+                          {media.title}
+                        </span>
+                        <ImdbBadge score={media.imdbRating || media.rating} size="xs" />
+                      </div>
+                    )}
+
+                    {/* Tap Action Overlay (Swap / Remove / View) */}
+                    {isSlotMenuOpen && (
+                      <div
+                        onClick={(e) => e.stopPropagation()}
+                        className="absolute inset-0 bg-black/85 backdrop-blur-md p-3 flex flex-col justify-between view-enter"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <span className="text-[10px] font-mono font-black text-[#F5C518] uppercase">
+                              Slot #{slotIdx + 1}
+                            </span>
+                            <p className="text-xs font-bold text-white line-clamp-2 leading-snug mt-0.5">
+                              {media.title}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedSlotIdx(null)}
+                            className="w-6 h-6 bg-white/10 hover:bg-white/20 text-white flex items-center justify-center shrink-0"
+                            aria-label="Close slot actions"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSlotIdx(null);
+                              openMediaDetail(media);
+                            }}
+                            className="w-full py-2 px-2.5 bg-white/[0.08] hover:bg-white/[0.16] text-white text-[11px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <ExternalLink className="w-3 h-3 text-[#F5C518]" />
+                            <span>View Details</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openFavoritePicker(slotIdx)}
+                            className="w-full py-2 px-2.5 bg-[#F5C518] hover:bg-amber-400 text-black text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <RefreshCw className="w-3 h-3" />
+                            <span>Swap Title</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoveSlot(slotIdx)}
+                            className="w-full py-2 px-2.5 bg-rose-950/60 hover:bg-rose-900/80 border border-rose-500/30 text-rose-200 text-[11px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Remove</span>
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              return (
+                <div
+                  key={`empty_fav_${slotIdx}`}
+                  onClick={() => openFavoritePicker(slotIdx)}
+                  className="aspect-[2/3] bg-[#0a0a0c] border border-dashed border-white/[0.12] hover:border-[#F5C518] flex flex-col items-center justify-center p-4 text-center cursor-pointer transition-colors group"
+                >
+                  <div className="w-10 h-10 bg-black flex items-center justify-center border border-white/[0.08] group-hover:border-[#F5C518] transition-colors mb-2">
+                    <Plus className="w-5 h-5 text-[#9BA1A6] group-hover:text-[#F5C518]" />
+                  </div>
+                  <span className="text-xs font-bold text-white">+ Add Favorite</span>
+                  <span className="text-[10px] text-[#9BA1A6] mt-0.5">Slot #{slotIdx + 1}</span>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* SUB-TAB 2: PROFILE LISTS OVERVIEW */}
+      {activeSubTab === 'lists' && (
+        <section className="space-y-4 view-enter">
+          <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+            <div className="flex items-center gap-2">
+              <ListOrdered className="w-4 h-4 text-[#F5C518]" />
+              <h3 className="text-base font-bold text-white uppercase tracking-tight">
+                Your Custom Lists
+              </h3>
+            </div>
+            <button
+              onClick={() => setCurrentView('lists')}
+              className="py-1.5 px-3.5 bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider"
+            >
+              Manage All Lists
+            </button>
+          </div>
+
+          {customLists.length === 0 ? (
+            <div className="p-10 bg-[#0a0a0c] border border-white/[0.08] text-center">
+              <ListOrdered className="w-8 h-8 text-[#9BA1A6]/50 mx-auto mb-2" />
+              <p className="text-sm font-bold text-white">No lists created yet</p>
+              <p className="text-xs text-[#9BA1A6] mt-1 mb-4">
+                Create ranked countdowns or unranked film and TV collections in the Lists tab.
+              </p>
+              <button
+                onClick={() => setCurrentView('lists')}
+                className="py-2 px-5 bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider"
+              >
+                Create a List
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {customLists.map((list) => (
+                <div
+                  key={list.id}
+                  onClick={() => setCurrentView('lists')}
+                  className="p-4 bg-[#0a0a0c] hover:bg-black border border-white/[0.08] hover:border-[#F5C518] cursor-pointer transition-colors space-y-3"
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-[#F5C518]/15 text-[#F5C518]">
+                      {list.isRanked ? 'Ranked' : 'Unranked'}
+                    </span>
+                    <span className="text-xs font-mono text-[#9BA1A6]">
+                      {list.mediaIds.length} titles
+                    </span>
+                  </div>
+                  <div>
+                    <h4 className="text-base font-bold text-white">{list.title}</h4>
+                    {list.description && (
+                      <p className="text-xs text-[#9BA1A6] line-clamp-1 mt-0.5">
+                        {list.description}
+                      </p>
+                    )}
+                  </div>
+                  {list.mediaIds.length > 0 && (
+                    <div className="flex gap-1.5 overflow-hidden pt-1">
+                      {list.mediaIds.slice(0, 5).map((mid) => {
+                        const m = getMediaById(mid);
+                        if (!m) return null;
+                        return (
+                          <img
+                            key={mid}
+                            src={m.posterUrl}
+                            alt={m.title}
+                            referrerPolicy="no-referrer"
+                            className="w-10 h-15 aspect-[2/3] object-cover border border-white/[0.1]"
+                          />
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* SUB-TAB 4: FRIENDS & COMMUNITY DISCOVERY */}
+      {activeSubTab === 'friends' && (
+        <section className="space-y-6 view-enter">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/[0.08]">
+            <div>
+              <div className="flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#F5C518]" />
+                <h3 className="text-base sm:text-lg font-bold text-white tracking-tight uppercase">
+                  Friends &amp; Community
+                </h3>
+              </div>
+              <p className="text-xs text-[#9BA1A6] mt-0.5">
+                Find CinePulse members by @username, accept requests, and share watch logs
+              </p>
+            </div>
+          </div>
+
+          {!firebaseUser ? (
+            <div className="p-8 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center space-y-3">
+              <Users className="w-8 h-8 text-[#F5C518] mx-auto" />
+              <p className="text-sm font-bold text-white">Sign in to connect with friends</p>
+              <p className="text-xs text-[#9BA1A6] max-w-md mx-auto">
+                Sign in with Google or Email &amp; Password to search members, manage friend requests, and sync your social film feed.
+              </p>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="px-5 py-2.5 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider inline-flex items-center gap-2"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Sign In / Create Account</span>
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Incoming Friend Requests */}
+              {incomingFriendRequests.length > 0 && (
+                <div className="space-y-3">
+                  <h4 className="text-xs font-black uppercase tracking-widest text-[#F5C518]">
+                    Incoming Requests ({incomingFriendRequests.length})
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {incomingFriendRequests.map((req) => (
+                      <div
+                        key={req.id}
+                        className="p-4 bg-[#0a0a0c] border border-[#F5C518]/35 rounded-xl flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <img
+                            src={req.requesterAvatar}
+                            alt={req.requesterName}
+                            referrerPolicy="no-referrer"
+                            className="w-11 h-11 rounded-full object-cover border border-white/15 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <span className="text-sm font-bold text-white block truncate">
+                              {req.requesterName}
+                            </span>
+                            <span className="text-xs font-mono text-[#F5C518] block truncate">
+                              {req.requesterHandle}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => respondToFriendRequest(req.id, 'accepted')}
+                            className="h-9 px-3 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-[11px] font-black uppercase tracking-wider flex items-center gap-1 transition-all"
+                          >
+                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                            <span>Accept</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => respondToFriendRequest(req.id, 'declined')}
+                            className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-rose-950/60 border border-white/[0.12] hover:border-rose-500/40 text-[#9BA1A6] hover:text-rose-200 flex items-center justify-center transition-colors"
+                            aria-label="Decline request"
+                          >
+                            <UserX className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Search Members */}
+              <div className="space-y-3">
+                <div className="relative">
+                  <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9BA1A6]" />
+                  <input
+                    type="text"
+                    value={friendSearchQuery}
+                    onChange={(e) => setFriendSearchQuery(e.target.value)}
+                    placeholder="Find CinePulse members by @username or display name..."
+                    className="w-full pl-10 pr-4 py-2.5 bg-black border border-white/[0.15] rounded-xl text-sm text-white placeholder:text-[#9BA1A6] focus:outline-none focus:border-[#F5C518]"
+                  />
+                </div>
+
+                {isSearchingFriends && friendSearchResults.length === 0 ? (
+                  <p className="text-xs text-[#9BA1A6] py-2">Searching community members...</p>
+                ) : (friendSearchQuery ? friendSearchResults : communityMembers).length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {(friendSearchQuery ? friendSearchResults : communityMembers).map((member) => {
+                      const fs = getFriendshipWithUser(member.uid);
+                      return (
+                        <div
+                          key={member.uid}
+                          className="p-3.5 bg-[#0a0a0c] border border-white/[0.08] rounded-xl flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img
+                              src={member.photoURL}
+                              alt={member.displayName}
+                              referrerPolicy="no-referrer"
+                              className="w-10 h-10 rounded-full object-cover border border-white/15 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <span className="text-xs sm:text-sm font-bold text-white block truncate">
+                                {member.displayName}
+                              </span>
+                              <span className="text-[11px] font-mono text-[#F5C518] block truncate">
+                                {member.handle}
+                              </span>
+                            </div>
+                          </div>
+
+                          {fs?.status === 'accepted' ? (
+                            <span className="h-8 px-3 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0">
+                              <UserCheck className="w-3 h-3" />
+                              <span>Friends</span>
+                            </span>
+                          ) : fs?.status === 'pending' && fs.recipientId === firebaseUser.uid ? (
+                            <button
+                              type="button"
+                              onClick={() => respondToFriendRequest(fs.id, 'accepted')}
+                              className="h-8 px-3 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-[10px] font-black uppercase tracking-wider shrink-0"
+                            >
+                              Accept
+                            </button>
+                          ) : fs?.status === 'pending' ? (
+                            <span className="h-8 px-3 rounded-full bg-white/[0.06] border border-white/[0.14] text-[#9BA1A6] text-[10px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0">
+                              <ClockIcon className="w-3 h-3 text-[#F5C518]" />
+                              <span>Pending</span>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => sendFriendRequest(member)}
+                              className="h-8 px-3 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1 shrink-0"
+                            >
+                              <UserPlus className="w-3 h-3" />
+                              <span>Add Friend</span>
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Outgoing Pending */}
+              {outgoingFriendRequests.length > 0 && (
+                <div className="space-y-2">
+                  <h4 className="text-xs font-black uppercase tracking-widest text-[#9BA1A6]">
+                    Sent Requests ({outgoingFriendRequests.length})
+                  </h4>
+                  <div className="flex flex-wrap gap-2">
+                    {outgoingFriendRequests.map((req) => (
+                      <div
+                        key={req.id}
+                        className="px-3 py-1.5 rounded-full bg-white/[0.04] border border-white/[0.1] flex items-center gap-2 text-xs text-white"
+                      >
+                        <span>{req.recipientName}</span>
+                        <span className="font-mono text-[#9BA1A6] text-[11px]">
+                          {req.recipientHandle}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => removeFriend(req.id)}
+                          className="text-[#9BA1A6] hover:text-rose-400"
+                          title="Cancel request"
+                          aria-label="Cancel friend request"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Accepted Friends Grid */}
+              <div className="space-y-3">
+                <h4 className="text-xs font-black uppercase tracking-widest text-white">
+                  Your Friends ({acceptedFriends.length})
+                </h4>
+                {acceptedFriends.length === 0 ? (
+                  <div className="p-6 bg-[#0a0a0c] border border-white/[0.08] rounded-xl text-xs text-[#9BA1A6]">
+                    No friends connected yet. Search by @username above to send your first invite.
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    {acceptedFriends.map((fr) => {
+                      const fs = getFriendshipWithUser(fr.uid);
+                      return (
+                        <div
+                          key={fr.uid}
+                          className="p-4 bg-[#0a0a0c] border border-white/[0.08] rounded-xl flex items-center justify-between gap-3"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <img
+                              src={fr.photoURL}
+                              alt={fr.displayName}
+                              referrerPolicy="no-referrer"
+                              className="w-11 h-11 rounded-full object-cover border border-[#F5C518]/40 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <span className="text-sm font-bold text-white block truncate">
+                                {fr.displayName}
+                              </span>
+                              <span className="text-xs font-mono text-[#F5C518] block truncate">
+                                {fr.handle}
+                              </span>
+                            </div>
+                          </div>
+
+                          {fs && (
+                            <button
+                              type="button"
+                              onClick={() => removeFriend(fs.id)}
+                              className="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-rose-950/60 border border-white/[0.1] hover:border-rose-500/40 text-[11px] font-semibold text-[#9BA1A6] hover:text-rose-200 transition-colors shrink-0"
+                            >
+                              Unfriend
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* SUB-TAB 3: RECENT DIARY LOGS */}
+      {activeSubTab === 'diary' && (
+        <section className="space-y-4 view-enter">
+          <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+            <h3 className="text-base font-bold text-white tracking-tight uppercase">
+              Recent Diary Logs
+            </h3>
+            <span className="text-xs text-[#9BA1A6]">{watchHistory.length} total logged</span>
+          </div>
+
+          {watchHistory.length > 0 ? (
+            <div className="grid grid-cols-3 sm:grid-cols-6 gap-3">
+              {watchHistory.slice(0, 12).map((entry) => (
+                <div
+                  key={entry.id}
+                  onClick={() => fetchAndOpenMediaById(entry.mediaId, entry.mediaType)}
+                  className="group relative aspect-[2/3] bg-black border border-white/[0.08] hover:border-[#F5C518] cursor-pointer overflow-hidden transition-colors"
+                >
+                  <img
+                    src={entry.posterUrl}
+                    alt={entry.mediaTitle}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                  />
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity p-2 flex flex-col justify-end">
+                    <span className="text-[11px] font-bold text-white block truncate">
+                      {entry.mediaTitle}
+                    </span>
+                    {entry.userRating > 0 && (
+                      <span className="text-[10px] text-[#F5C518] font-mono">
+                        ★ {entry.userRating.toFixed(1)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="p-8 bg-[#0a0a0c] border border-white/[0.08] text-center">
+              <Film className="w-8 h-8 text-[#9BA1A6] mx-auto mb-2 opacity-50" />
+              <p className="text-sm font-semibold text-white">No titles logged in your diary yet</p>
+              <p className="text-xs text-[#9BA1A6] mt-1 max-w-sm mx-auto">
+                Browse Discover or Search to mark movies and episodes as watched, or import your history from Trakt, Letterboxd, or Netflix.
+              </p>
+            </div>
+          )}
+        </section>
+      )}
+
+      {/* MULTI-SELECT TOP 4 FAVORITE PICKER MODAL */}
+      {isFavoritePickerOpen && (
+        <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/90 backdrop-blur-md">
+          <div className="relative w-full sm:max-w-xl max-h-[85vh] flex flex-col bg-[#0a0a0c] border-t sm:border border-white/[0.15] rounded-t-3xl sm:rounded-2xl overflow-hidden shadow-2xl">
+            {/* Sticky Header */}
+            <div className="shrink-0 p-4 sm:p-5 border-b border-white/[0.08] bg-black/60 space-y-3">
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-tight">
+                    Select Top 4 Favorites
+                  </h3>
+                  <p className="text-xs text-[#9BA1A6]">
+                    {activeSlotTarget !== null && draftFavorites.length >= 4
+                      ? `Pick a title to swap into Slot #${activeSlotTarget + 1}`
+                      : `Choose up to 4 distinct films or series (${draftFavorites.length}/4)`}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setIsFavoritePickerOpen(false)}
+                  className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-[#F5C518] hover:text-black border border-white/[0.15] text-white flex items-center justify-center transition-colors shrink-0"
+                  aria-label="Close favorite picker"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9BA1A6]" />
+                <input
+                  type="text"
+                  value={favSearchQuery}
+                  onChange={(e) => setFavSearchQuery(e.target.value)}
+                  placeholder="Search any title worldwide..."
+                  className="w-full pl-9 pr-3 py-2 bg-black border border-white/[0.15] text-xs text-white focus:outline-none focus:border-[#F5C518]"
+                  autoFocus
+                />
+              </div>
+
+              {pickerWarning && (
+                <p className="text-[11px] font-semibold text-[#F5C518] bg-[#F5C518]/10 border border-[#F5C518]/30 px-2.5 py-1.5">
+                  {pickerWarning}
+                </p>
+              )}
+            </div>
+
+            {/* Scrollable Poster Grid */}
+            <div className="flex-1 overflow-y-auto p-4 sm:p-5 no-scrollbar">
+              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 sm:gap-3">
+                {pickerResults.slice(0, 16).map((m) => {
+                  const rankIndex = draftFavorites.indexOf(m.id);
+                  const selected = rankIndex !== -1;
+
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => handleToggleDraftFavorite(m.id)}
+                      className={`group relative text-left border p-1.5 transition-all active:scale-95 ${
+                        selected
+                          ? 'bg-[#F5C518]/15 border-[#F5C518] ring-1 ring-[#F5C518]/60'
+                          : 'bg-black border-white/[0.08] hover:border-white/[0.3]'
+                      }`}
+                    >
+                      <div className="relative aspect-[2/3] overflow-hidden bg-neutral-900 mb-1.5">
+                        <img
+                          src={m.posterUrl}
+                          alt={m.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                        />
+
+                        {selected && (
+                          <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-[#F5C518] text-black text-[10px] font-mono font-black shadow-lg">
+                            #{rankIndex + 1}
+                          </div>
+                        )}
+                      </div>
+
+                      <span className="text-[11px] font-bold text-white block truncate">
+                        {m.title}
+                      </span>
+                      <span className="text-[10px] font-mono text-[#9BA1A6]">
+                        {selected ? (
+                          <span className="text-[#F5C518] font-bold">Slot #{rankIndex + 1}</span>
+                        ) : (
+                          m.releaseYear
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Sticky Footer */}
+            <div className="shrink-0 px-4 sm:px-5 py-3.5 border-t border-white/[0.1] bg-[#0a0a0c] flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setIsFavoritePickerOpen(false)}
+                className="px-4 py-2.5 bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] text-xs font-bold uppercase tracking-wider text-[#9BA1A6] hover:text-white transition-colors"
+              >
+                Cancel
+              </button>
+
+              <button
+                type="button"
+                onClick={handleSaveTopFour}
+                className="flex-1 py-2.5 px-5 bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-transform active:scale-[0.99]"
+              >
+                <Check className="w-4 h-4 stroke-[3]" />
+                <span>Save Top 4 ({draftFavorites.length}/4)</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

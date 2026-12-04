@@ -1,0 +1,179 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Default Deny Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.:]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName']) &&
+             data.keys().hasOnly(['uid', 'displayName', 'displayNameLower', 'handle', 'handleLower', 'photoURL', 'bannerUrl', 'bio', 'themeGradient', 'bannerGradient', 'favoriteIds', 'createdAt', 'updatedAt']) &&
+             data.uid is string && data.uid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() <= 100 &&
+             (!('displayNameLower' in data) || (data.displayNameLower is string && data.displayNameLower.size() <= 100)) &&
+             (!('handle' in data) || (data.handle is string && data.handle.size() <= 64)) &&
+             (!('handleLower' in data) || (data.handleLower is string && data.handleLower.size() <= 64)) &&
+             (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000)) &&
+             (!('bannerUrl' in data) || (data.bannerUrl is string && data.bannerUrl.size() <= 1000)) &&
+             (!('bio' in data) || (data.bio is string && data.bio.size() <= 500)) &&
+             (!('themeGradient' in data) || (data.themeGradient is string && data.themeGradient.size() <= 100)) &&
+             (!('bannerGradient' in data) || (data.bannerGradient is string && data.bannerGradient.size() <= 100)) &&
+             (!('favoriteIds' in data) || (data.favoriteIds is list && data.favoriteIds.size() <= 10));
+    }
+
+    function isValidHistoryItem(data) {
+      return data.keys().hasAll(['userId', 'mediaId', 'title', 'type']) &&
+             data.userId == request.auth.uid &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.mediaId is string && data.mediaId.size() <= 128 &&
+             data.title is string && data.title.size() <= 300 &&
+             (data.type == 'movie' || data.type == 'series' || data.type == 'tv') &&
+             (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 10)) &&
+             (!('review' in data) || (data.review is string && data.review.size() <= 2000)) &&
+             (!('hasSpoilers' in data) || data.hasSpoilers is bool) &&
+             (!('isRewatch' in data) || data.isRewatch is bool) &&
+             (!('isSeasonReview' in data) || data.isSeasonReview is bool) &&
+             (!('episodeTitle' in data) || data.episodeTitle == null || (data.episodeTitle is string && data.episodeTitle.size() <= 300)) &&
+             (!('source' in data) || (data.source is string && data.source.size() <= 40)) &&
+             (!('poster' in data) || (data.poster is string && data.poster.size() <= 1000));
+    }
+
+    function isValidWatchlistItem(data) {
+      return data.keys().hasAll(['mediaId', 'userId', 'title']) &&
+             data.userId == request.auth.uid &&
+             data.mediaId is string && data.mediaId.size() <= 128 &&
+             data.title is string && data.title.size() <= 300 &&
+             (!('type' in data) || (data.type == 'movie' || data.type == 'series' || data.type == 'tv')) &&
+             (!('poster' in data) || (data.poster is string && data.poster.size() <= 1000));
+    }
+
+    function isValidCustomList(data) {
+      return data.keys().hasAll(['userId', 'title', 'isRanked', 'mediaIds']) &&
+             data.userId == request.auth.uid &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+             data.isRanked is bool &&
+             data.mediaIds is list && data.mediaIds.size() <= 500;
+    }
+
+    function isValidReview(data) {
+      return data.keys().hasAll(['mediaId', 'userId', 'authorName', 'content', 'hasSpoilers']) &&
+             data.userId == request.auth.uid &&
+             data.mediaId is string && data.mediaId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() <= 100 &&
+             data.content is string && data.content.size() > 0 && data.content.size() <= 2000 &&
+             data.hasSpoilers is bool &&
+             (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 10)) &&
+             (!('authorAvatar' in data) || (data.authorAvatar is string && data.authorAvatar.size() <= 1000));
+    }
+
+    function isValidActivity(data) {
+      return data.keys().hasAll(['userId', 'userDisplayName', 'mediaTitle', 'action']) &&
+             data.userId == request.auth.uid &&
+             data.userDisplayName is string && data.userDisplayName.size() <= 100 &&
+             (!('userHandle' in data) || (data.userHandle is string && data.userHandle.size() <= 64)) &&
+             data.mediaTitle is string && data.mediaTitle.size() <= 300 &&
+             (data.action == 'watched' || data.action == 'rated' || data.action == 'added_to_watchlist') &&
+             (!('review' in data) || (data.review is string && data.review.size() <= 2000)) &&
+             (!('mediaPoster' in data) || (data.mediaPoster is string && data.mediaPoster.size() <= 1000));
+    }
+
+    function isValidFriendship(data) {
+      return data.keys().hasAll(['id', 'users', 'requesterId', 'recipientId', 'requesterName', 'recipientName', 'status']) &&
+             data.keys().hasOnly(['id', 'users', 'requesterId', 'recipientId', 'requesterName', 'requesterHandle', 'requesterAvatar', 'recipientName', 'recipientHandle', 'recipientAvatar', 'status', 'createdAt', 'updatedAt']) &&
+             data.users is list && data.users.size() == 2 &&
+             data.users[0] is string && data.users[1] is string &&
+             data.requesterId is string && data.requesterId.size() <= 128 &&
+             data.recipientId is string && data.recipientId.size() <= 128 &&
+             data.requesterId != data.recipientId &&
+             data.requesterId in data.users &&
+             data.recipientId in data.users &&
+             data.requesterName is string && data.requesterName.size() <= 100 &&
+             data.recipientName is string && data.recipientName.size() <= 100 &&
+             (!('requesterHandle' in data) || (data.requesterHandle is string && data.requesterHandle.size() <= 64)) &&
+             (!('recipientHandle' in data) || (data.recipientHandle is string && data.recipientHandle.size() <= 64)) &&
+             (!('requesterAvatar' in data) || (data.requesterAvatar is string && data.requesterAvatar.size() <= 1000)) &&
+             (!('recipientAvatar' in data) || (data.recipientAvatar is string && data.recipientAvatar.size() <= 1000)) &&
+             data.status in ['pending', 'accepted', 'declined'];
+    }
+
+    match /users/{userId} {
+      allow read: if isSignedIn();
+      allow create, update: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming());
+      allow delete: if isOwner(userId);
+
+      match /private/{docId} {
+        allow read, write: if isOwner(userId) && isValidId(docId);
+      }
+
+      match /history/{entryId} {
+        allow read: if isSignedIn();
+        allow create, update: if isOwner(userId) && isValidId(entryId) && isValidHistoryItem(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /watchlist/{mediaId} {
+        allow read: if isSignedIn();
+        allow create, update: if isOwner(userId) && isValidId(mediaId) && isValidWatchlistItem(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /lists/{listId} {
+        allow read: if isSignedIn();
+        allow create, update: if isOwner(userId) && isValidId(listId) && isValidCustomList(incoming());
+        allow delete: if isOwner(userId);
+      }
+    }
+
+    match /reviews/{reviewId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(reviewId) && isValidReview(incoming());
+      allow update, delete: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    match /activities/{activityId} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() && isValidId(activityId) && isValidActivity(incoming());
+      allow update, delete: if isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    match /friendships/{friendshipId} {
+      allow read: if isSignedIn() && request.auth.uid in resource.data.users;
+      allow create: if isSignedIn() &&
+                       isValidId(friendshipId) &&
+                       incoming().id == friendshipId &&
+                       incoming().requesterId == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       isValidFriendship(incoming());
+      allow update: if isSignedIn() &&
+                       isValidId(friendshipId) &&
+                       request.auth.uid in existing().users &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt']) &&
+                       isValidFriendship(incoming()) &&
+                       ((request.auth.uid == existing().recipientId && incoming().status in ['accepted', 'declined']) ||
+                        (request.auth.uid == existing().requesterId && existing().status == 'declined' && incoming().status == 'pending'));
+      allow delete: if isSignedIn() && request.auth.uid in existing().users;
+    }
+  }
+}

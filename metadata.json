@@ -1,0 +1,6 @@
+{
+  "name": "CinePulse - Universal Watch Tracker & Social Film Club",
+  "description": "Cross-platform movie and TV tracking app with Stremio, Trakt, Letterboxd, and Netflix sync, cast explorer, friend feed, and Letterboxd-style profile showcase export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
