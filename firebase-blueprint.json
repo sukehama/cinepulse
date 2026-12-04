@@ -16,6 +16,7 @@
         "themeGradient": { "type": "string", "maxLength": 100 },
         "bannerGradient": { "type": "string", "maxLength": 100 },
         "favoriteIds": { "type": "array", "description": "Up to 4 favorite movie/show IDs" },
+        "customPosters": { "type": "object", "description": "Map of media IDs to user-selected custom poster URLs" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -152,6 +153,33 @@
         "updatedAt": { "type": "string", "maxLength": 100 }
       },
       "required": ["id", "users", "requesterId", "recipientId", "requesterName", "recipientName", "status"]
+    },
+    "ContinueWatchingItem": {
+      "title": "ContinueWatchingItem",
+      "description": "Active in-progress movie or TV episode scrobble entry for the Continue Watching shelf",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mediaId": { "type": "string", "maxLength": 128 },
+        "imdbId": { "type": "string", "maxLength": 40 },
+        "tmdbId": { "type": "number" },
+        "title": { "type": "string", "maxLength": 300 },
+        "mediaType": { "type": "string", "enum": ["movie", "tv"] },
+        "posterUrl": { "type": "string", "maxLength": 1000 },
+        "backdropUrl": { "type": "string", "maxLength": 1000 },
+        "releaseYear": { "type": "number" },
+        "seasonNumber": { "type": "number" },
+        "episodeNumber": { "type": "number" },
+        "episodeTitle": { "type": "string", "maxLength": 300 },
+        "progressPercent": { "type": "number" },
+        "elapsedMinutes": { "type": "number" },
+        "totalMinutes": { "type": "number" },
+        "remainingMinutes": { "type": "number" },
+        "source": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 100 }
+      },
+      "required": ["userId", "mediaId", "title", "mediaType", "progressPercent", "updatedAt"]
     }
   },
   "firestore": {
@@ -174,6 +202,10 @@
     "/users/{userId}/lists/{listId}": {
       "schema": "CustomList",
       "description": "User custom ranked and unranked lists"
+    },
+    "/users/{userId}/continueWatching/{mediaKey}": {
+      "schema": "ContinueWatchingItem",
+      "description": "User active in-progress movies and episodes"
     },
     "/reviews/{reviewId}": {
       "schema": "CommunityReview",

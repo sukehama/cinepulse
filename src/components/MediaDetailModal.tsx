@@ -16,37 +16,62 @@ import {
   MessageSquarePlus,
   ThumbsUp,
   Film,
+  Layers,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ImdbBadge, RottenTomatoesBadge } from './RatingBadges';
+import { PosterPickerModal } from './PosterPickerModal';
 
-const FALLBACK_CINEMA_ACCENTS = [
-  '#D97706', // Warm amber
-  '#B91C1C', // Crimson theater
-  '#1D4ED8', // Midnight cobalt
-  '#0F766E', // Deep teal
-  '#9333EA', // Violet noir
-  '#C2410C', // Terracotta glow
-];
-
-function getDeterministicAccent(seed: string): string {
-  let hash = 0;
-  for (let i = 0; i < seed.length; i++) {
-    hash = (hash * 31 + seed.charCodeAt(i)) | 0;
-  }
-  return FALLBACK_CINEMA_ACCENTS[Math.abs(hash) % FALLBACK_CINEMA_ACCENTS.length];
+interface RgbColor {
+  r: number;
+  g: number;
+  b: number;
 }
 
-function useDominantPosterGlow(posterUrl?: string, seed: string = 'cinepulse'): string {
-  const fallback = useMemo(() => getDeterministicAccent(seed), [seed]);
-  const [accentColor, setAccentColor] = useState<string>(fallback);
+const WARM_AMBER_RGB: RgbColor = { r: 217, g: 119, b: 6 }; // #d97706
+
+function getGenreMatchedFallbackRgb(genres: string[] = [], title: string = ''): RgbColor {
+  const joined = `${title} ${genres.join(' ')}`.toLowerCase();
+  if (
+    joined.includes('dune') ||
+    joined.includes('oppenheimer') ||
+    joined.includes('science fiction') ||
+    joined.includes('sci-fi') ||
+    joined.includes('history') ||
+    joined.includes('western') ||
+    joined.includes('war') ||
+    joined.includes('adventure')
+  ) {
+    return WARM_AMBER_RGB; // Warm golden-orange #d97706
+  }
+  if (joined.includes('horror') || joined.includes('thriller')) {
+    return { r: 185, g: 28, b: 28 }; // Crimson cinema #b91c1c
+  }
+  if (joined.includes('crime') || joined.includes('mystery') || joined.includes('action')) {
+    return { r: 29, g: 78, b: 216 }; // Deep cobalt #1d4ed8
+  }
+  if (joined.includes('animation') || joined.includes('fantasy') || joined.includes('drama')) {
+    return { r: 15, g: 118, b: 110 }; // Deep teal #0f766e
+  }
+  return WARM_AMBER_RGB;
+}
+
+function useDominantPosterGlow(
+  posterUrl?: string,
+  genres: string[] = [],
+  title: string = ''
+): RgbColor {
+  const fallback = useMemo(
+    () => getGenreMatchedFallbackRgb(genres, title),
+    [genres.join(','), title]
+  );
+  const [accentRgb, setAccentRgb] = useState<RgbColor>(fallback);
 
   useEffect(() => {
-    setAccentColor(fallback);
+    setAccentRgb(fallback);
     if (!posterUrl || typeof document === 'undefined') return;
 
     let cancelled = false;
-    const proxiedUrl = `/api/image-proxy?url=${encodeURIComponent(posterUrl)}`;
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.onload = () => {
@@ -54,28 +79,32 @@ function useDominantPosterGlow(posterUrl?: string, seed: string = 'cinepulse'): 
       try {
         const canvas = document.createElement('canvas');
         canvas.width = 16;
-        canvas.height = 24;
+        canvas.height = 16;
         const ctx = canvas.getContext('2d');
         if (!ctx) return;
-        ctx.drawImage(img, 0, 0, 16, 24);
-        const data = ctx.getImageData(0, 0, 16, 24).data;
+        ctx.drawImage(img, 0, 0, 16, 16);
+        const data = ctx.getImageData(0, 0, 16, 16).data;
 
-        let bestR = 245;
-        let bestG = 197;
-        let bestB = 24;
+        let bestR = fallback.r;
+        let bestG = fallback.g;
+        let bestB = fallback.b;
         let bestScore = -1;
 
         for (let i = 0; i < data.length; i += 4) {
           const r = data[i];
           const g = data[i + 1];
           const b = data[i + 2];
+          const alpha = data[i + 3];
+          if (alpha < 128) continue;
+
           const max = Math.max(r, g, b);
           const min = Math.min(r, g, b);
           const lum = (r + g + b) / 3;
           const saturation = max === 0 ? 0 : (max - min) / max;
-          // Prefer vibrant mid-tone pixels over pure black/white
-          if (lum > 35 && lum < 225) {
-            const score = saturation * 2 + (lum > 70 ? 0.5 : 0);
+
+          // Prefer rich, vibrant cinema mid-tones (skip crushed blacks & blown whites)
+          if (lum > 30 && lum < 230) {
+            const score = saturation * 2.4 + (lum > 65 ? 0.6 : 0.15);
             if (score > bestScore) {
               bestScore = score;
               bestR = r;
@@ -85,21 +114,24 @@ function useDominantPosterGlow(posterUrl?: string, seed: string = 'cinepulse'): 
           }
         }
 
-        if (bestScore > 0) {
-          setAccentColor(`rgb(${bestR}, ${bestG}, ${bestB})`);
+        if (bestScore > 0.25) {
+          setAccentRgb({ r: bestR, g: bestG, b: bestB });
         }
       } catch {
-        // Retain fallback accent gracefully
+        // Retain warm amber / genre-matched fallback gracefully if CORS blocks pixel read
       }
     };
-    img.src = proxiedUrl;
+    img.onerror = () => {
+      // Keep genre-matched fallback
+    };
+    img.src = posterUrl;
 
     return () => {
       cancelled = true;
     };
   }, [posterUrl, fallback]);
 
-  return accentColor;
+  return accentRgb;
 }
 
 export const MediaDetailModal: React.FC = () => {
@@ -128,9 +160,11 @@ export const MediaDetailModal: React.FC = () => {
     getReviewsForMedia,
     submitReview,
     likeReview,
+    resolvePosterUrl,
   } = useApp();
 
   const [isPlayingTrailer, setIsPlayingTrailer] = useState(false);
+  const [isPosterPickerOpen, setIsPosterPickerOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'overview' | 'episodes'>('overview');
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [loadingSeason, setLoadingSeason] = useState<boolean>(false);
@@ -159,13 +193,19 @@ export const MediaDetailModal: React.FC = () => {
   const [newReviewContent, setNewReviewContent] = useState('');
   const [newReviewSpoilers, setNewReviewSpoilers] = useState(false);
 
-  const posterAmbientColor = useDominantPosterGlow(
-    selectedMedia?.posterUrl,
-    selectedMedia?.id || 'cinepulse'
+  const effectivePosterUrl = selectedMedia
+    ? resolvePosterUrl(selectedMedia.id, selectedMedia.posterUrl, selectedMedia)
+    : undefined;
+
+  const ambientRgb = useDominantPosterGlow(
+    effectivePosterUrl,
+    selectedMedia?.genres || [],
+    selectedMedia?.title || ''
   );
 
   useEffect(() => {
     setIsPlayingTrailer(false);
+    setIsPosterPickerOpen(false);
     setActiveTab('overview');
     setSelectedSeason(1);
     setFailedThumbs({});
@@ -454,9 +494,9 @@ export const MediaDetailModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto bg-black/90 backdrop-blur-xl animate-in fade-in duration-200">
-      <div className="film-grain relative w-full sm:max-w-4xl max-h-[94vh] sm:max-h-[92vh] overflow-y-auto bg-[#0A0A0A] border-t sm:border border-white/[0.12] rounded-t-3xl sm:rounded-2xl shadow-2xl no-scrollbar">
+      <div className="film-grain relative w-full sm:max-w-4xl max-h-[94vh] sm:max-h-[92vh] overflow-y-auto bg-[#09090B] border-t sm:border border-white/[0.14] rounded-t-3xl sm:rounded-2xl shadow-2xl no-scrollbar">
         {/* STICKY TOP BAR: Title · Year + Close Button */}
-        <div className="sticky top-0 z-40 h-14 px-4 sm:px-6 flex items-center justify-between gap-3 bg-[#0A0A0A]/90 backdrop-blur-xl border-b border-white/[0.08]">
+        <div className="sticky top-0 z-40 h-14 px-4 sm:px-6 flex items-center justify-between gap-3 bg-[#09090B]/85 backdrop-blur-xl border-b border-white/[0.08]">
           <div className="flex items-center gap-2 min-w-0 text-xs">
             <span className="font-bold text-white truncate">{selectedMedia.title}</span>
             <span aria-hidden="true" className="text-white/25">•</span>
@@ -473,19 +513,10 @@ export const MediaDetailModal: React.FC = () => {
           </button>
         </div>
 
-        {/* ORIGINAL CINEPULSE HERO HEADER WITH DYNAMIC POSTER AMBIENT LIGHTING */}
-        <div className="relative overflow-hidden">
-          {/* Dynamic Poster Ambient Lighting (blur-3xl opacity-20 radial glow behind header) */}
-          <div
-            aria-hidden="true"
-            className="absolute -top-12 left-1/2 -translate-x-1/2 w-[125%] h-80 blur-3xl opacity-20 pointer-events-none transition-colors duration-700"
-            style={{
-              background: `radial-gradient(circle at 35% 35%, ${posterAmbientColor}, transparent 68%)`,
-            }}
-          />
-
+        {/* CINEPULSE HERO HEADER: Crisp #09090B Fade + Poster-Only Diffused Ambient Halo */}
+        <div className="relative z-10 overflow-hidden bg-[#09090B]">
           {/* Widescreen Backdrop Banner */}
-          <div className="relative h-52 sm:h-72 w-full overflow-hidden bg-black">
+          <div className="relative h-52 sm:h-72 w-full overflow-hidden bg-[#09090B]">
             {isPlayingTrailer && selectedMedia.trailerYoutubeId ? (
               <div className="relative z-20 w-full h-full bg-black">
                 <iframe
@@ -507,10 +538,10 @@ export const MediaDetailModal: React.FC = () => {
             ) : (
               <>
                 <img
-                  src={selectedMedia.backdropUrl || selectedMedia.posterUrl}
+                  src={selectedMedia.backdropUrl || effectivePosterUrl || selectedMedia.posterUrl}
                   alt={selectedMedia.title}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-center"
+                  className="w-full h-full object-cover object-center opacity-85"
                   onError={(e) => {
                     const target = e.target as HTMLImageElement;
                     if (selectedMedia.imdbId && !target.src.includes('metahub.space')) {
@@ -518,7 +549,14 @@ export const MediaDetailModal: React.FC = () => {
                     }
                   }}
                 />
-                <div className="absolute inset-0 bg-gradient-to-t from-[#0A0A0A] via-[#0A0A0A]/45 to-black/25 pointer-events-none" />
+                {/* Multi-stop vertical gradient smoothly fading widescreen backdrop into #09090B */}
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background:
+                      'linear-gradient(to bottom, transparent 0%, rgba(9,9,11,0.65) 65%, #09090B 100%)',
+                  }}
+                />
 
                 {/* ▶ TRAILER Pill Button in Top-Left */}
                 {selectedMedia.trailerYoutubeId && (
@@ -535,30 +573,52 @@ export const MediaDetailModal: React.FC = () => {
             )}
           </div>
 
-          {/* Left Poster Thumbnail + Right Title Logo, Creator, Metadata & Vector Scores */}
+          {/* Left Poster Thumbnail (with diffused ambient halo strictly behind poster) + Right Metadata */}
           <div className="relative z-10 px-4 sm:px-7 -mt-14 sm:-mt-20 pb-6 border-b border-white/[0.08] space-y-4">
             <div className="flex flex-row items-start gap-4 sm:gap-6">
-              {/* Left 2:3 Poster Thumbnail */}
-              <div className="relative w-28 sm:w-36 aspect-[2/3] rounded-xl overflow-hidden shadow-2xl border border-white/15 bg-black shrink-0">
-                <img
-                  src={selectedMedia.posterUrl}
-                  alt={selectedMedia.title}
-                  referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover"
-                  onError={(e) => {
-                    const target = e.target as HTMLImageElement;
-                    if (selectedMedia.imdbId && !target.src.includes('metahub.space')) {
-                      target.src = `https://images.metahub.space/poster/medium/${selectedMedia.imdbId}/img`;
-                    }
+              {/* Poster Wrapper with Diffused Poster-Only Ambient Halo */}
+              <div className="relative shrink-0">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -inset-4 rounded-2xl transition-colors duration-700"
+                  style={{
+                    backgroundColor: `rgb(${ambientRgb.r}, ${ambientRgb.g}, ${ambientRgb.b})`,
+                    filter: 'blur(48px)',
+                    opacity: 0.35,
                   }}
                 />
+                <div className="group relative w-28 sm:w-36 aspect-[2/3] rounded-xl overflow-hidden border border-white/[0.14] bg-neutral-950 shadow-2xl">
+                  <img
+                    src={effectivePosterUrl || selectedMedia.posterUrl}
+                    alt={selectedMedia.title}
+                    referrerPolicy="no-referrer"
+                    className="w-full h-full object-cover"
+                    onError={(e) => {
+                      const target = e.target as HTMLImageElement;
+                      if (selectedMedia.imdbId && !target.src.includes('metahub.space')) {
+                        target.src = `https://images.metahub.space/poster/medium/${selectedMedia.imdbId}/img`;
+                      }
+                    }}
+                  />
 
-                {watched && (
-                  <div className="absolute bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-[#F5C518] text-black text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shadow-xl whitespace-nowrap">
-                    <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    <span>WATCHED</span>
-                  </div>
-                )}
+                  {/* Top-Left Poster Swap Icon Button */}
+                  <button
+                    type="button"
+                    onClick={() => setIsPosterPickerOpen(true)}
+                    title="Change Poster"
+                    aria-label="Change Poster"
+                    className="absolute top-2 left-2 z-20 w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-black/75 hover:bg-[#F5C518] text-white hover:text-black border border-white/25 backdrop-blur-md flex items-center justify-center shadow-lg transition-all active:scale-90"
+                  >
+                    <Layers className="w-3.5 h-3.5" />
+                  </button>
+
+                  {watched && (
+                    <div className="absolute bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-[#F5C518] text-black text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shadow-xl whitespace-nowrap">
+                      <Check className="w-2.5 h-2.5 stroke-[3]" />
+                      <span>WATCHED</span>
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Right Title Logo / Metadata / Vector Score Badges */}
@@ -654,104 +714,106 @@ export const MediaDetailModal: React.FC = () => {
               </div>
             </div>
 
-            {/* Clean CinePulse Action Row (+ LOG, Watchlist, Heart) + Instant Movie Half-Star Bar */}
-            <div className="flex flex-wrap items-center gap-2.5">
-                  <button
-                    type="button"
-                    onClick={handleLogButtonClick}
-                    className="h-11 px-5 rounded-xl bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-lg shadow-amber-500/15 transition-transform active:scale-95 whitespace-nowrap"
+            {/* Single-Line Action Row (+ LOG, WATCHLIST, Heart) + Dedicated Movie Half-Star Rating Row */}
+            <div className="space-y-2.5">
+              <div className="flex items-center gap-2.5 w-full">
+                <button
+                  type="button"
+                  onClick={handleLogButtonClick}
+                  className="flex-1 sm:flex-initial h-11 px-4 sm:px-6 rounded-xl bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/15 transition-transform active:scale-95 whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4 stroke-[3] shrink-0" />
+                  <span>{isTv ? 'LOG EPISODE' : watched ? 'LOG AGAIN' : 'LOG'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => toggleWatchlist(selectedMedia.id)}
+                  className={`flex-1 sm:flex-initial h-11 px-3.5 sm:px-5 rounded-xl border text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all active:scale-95 whitespace-nowrap ${
+                    inWatchlist
+                      ? 'bg-[#F5C518]/15 border-[#F5C518] text-[#F5C518]'
+                      : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.15] text-white'
+                  }`}
+                >
+                  <Bookmark className={`w-4 h-4 shrink-0 ${inWatchlist ? 'fill-current' : ''}`} />
+                  <span>{inWatchlist ? 'Watchlisted' : 'Watchlist'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleHeartClick}
+                  title="Toggle Top 4 Favorite"
+                  aria-label="Toggle Top 4 Favorite"
+                  className={`w-11 h-11 shrink-0 rounded-xl border flex items-center justify-center transition-all duration-200 active:scale-90 ${
+                    heartAnimating ? 'scale-125' : 'scale-100'
+                  } ${
+                    isFavorite
+                      ? 'bg-rose-600 text-white border-rose-500 shadow-lg shadow-rose-500/25'
+                      : 'bg-white/[0.06] hover:bg-white/[0.12] text-[#9BA1A6] hover:text-white border-white/[0.15]'
+                  }`}
+                >
+                  <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+                </button>
+              </div>
+
+              {/* Interactive Half-Star Bar (Movies Only — TV Series uses Calculated Episode Average) */}
+              {!isTv && (
+                <div className="inline-flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-black/70 border border-white/[0.12]">
+                  <div
+                    ref={starTrackRef}
+                    onPointerDown={handleInlinePointerDown}
+                    onPointerMove={handleInlinePointerMove}
+                    onPointerUp={handleInlinePointerUp}
+                    onPointerCancel={() => {
+                      setIsDraggingInlineStars(false);
+                      setInlineHoverRating(null);
+                    }}
+                    onMouseLeave={() => {
+                      if (!isDraggingInlineStars) setInlineHoverRating(null);
+                    }}
+                    role="slider"
+                    aria-label="Instant half-star movie rating"
+                    aria-valuemin={0}
+                    aria-valuemax={5}
+                    aria-valuenow={savedMovieRating}
+                    className="touch-none select-none cursor-pointer flex items-center gap-0.5"
                   >
-                    <Plus className="w-4 h-4 stroke-[3]" />
-                    <span>{isTv ? 'LOG EPISODE' : watched ? 'LOG AGAIN' : 'LOG'}</span>
-                  </button>
+                    {[1, 2, 3, 4, 5].map((starIndex) => {
+                      const halfVal = starIndex - 0.5;
+                      const isFull = displayMovieRating >= starIndex;
+                      const isHalf = !isFull && displayMovieRating >= halfVal;
+                      const isPopped = poppedMovieStar === starIndex;
 
-                  <button
-                    type="button"
-                    onClick={() => toggleWatchlist(selectedMedia.id)}
-                    className={`h-11 px-4 rounded-xl border text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95 whitespace-nowrap ${
-                      inWatchlist
-                        ? 'bg-[#F5C518]/15 border-[#F5C518] text-[#F5C518]'
-                        : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.15] text-white'
-                    }`}
-                  >
-                    <Bookmark className={`w-4 h-4 ${inWatchlist ? 'fill-current' : ''}`} />
-                    <span>{inWatchlist ? 'Watchlisted' : 'Watchlist'}</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleHeartClick}
-                    title="Toggle Top 4 Favorite"
-                    aria-label="Toggle Top 4 Favorite"
-                    className={`w-11 h-11 rounded-xl border flex items-center justify-center transition-all duration-200 active:scale-90 ${
-                      heartAnimating ? 'scale-125' : 'scale-100'
-                    } ${
-                      isFavorite
-                        ? 'bg-rose-600 text-white border-rose-500 shadow-lg shadow-rose-500/25'
-                        : 'bg-white/[0.06] hover:bg-white/[0.12] text-[#9BA1A6] hover:text-white border-white/[0.15]'
-                    }`}
-                  >
-                    <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
-                  </button>
-
-                  {/* Interactive Half-Star Bar (Movies Only — TV Series uses Calculated Episode Average) */}
-                  {!isTv && (
-                    <div className="inline-flex items-center gap-2.5 h-11 px-3.5 rounded-xl bg-black/70 border border-white/[0.12]">
-                      <div
-                        ref={starTrackRef}
-                        onPointerDown={handleInlinePointerDown}
-                        onPointerMove={handleInlinePointerMove}
-                        onPointerUp={handleInlinePointerUp}
-                        onPointerCancel={() => {
-                          setIsDraggingInlineStars(false);
-                          setInlineHoverRating(null);
-                        }}
-                        onMouseLeave={() => {
-                          if (!isDraggingInlineStars) setInlineHoverRating(null);
-                        }}
-                        role="slider"
-                        aria-label="Instant half-star movie rating"
-                        aria-valuemin={0}
-                        aria-valuemax={5}
-                        aria-valuenow={savedMovieRating}
-                        className="touch-none select-none cursor-pointer flex items-center gap-0.5"
-                      >
-                        {[1, 2, 3, 4, 5].map((starIndex) => {
-                          const halfVal = starIndex - 0.5;
-                          const isFull = displayMovieRating >= starIndex;
-                          const isHalf = !isFull && displayMovieRating >= halfVal;
-                          const isPopped = poppedMovieStar === starIndex;
-
-                          return (
+                      return (
+                        <div
+                          key={starIndex}
+                          className={`relative w-7 h-8 flex items-center justify-center pointer-events-none transition-transform duration-200 ease-out ${
+                            isPopped
+                              ? 'star-pop-active'
+                              : isFull || isHalf
+                              ? 'scale-110'
+                              : 'scale-100'
+                          }`}
+                        >
+                          <Star className="w-5 h-5 text-white/20" />
+                          {(isFull || isHalf) && (
                             <div
-                              key={starIndex}
-                              className={`relative w-7 h-8 flex items-center justify-center pointer-events-none transition-transform duration-200 ease-out ${
-                                isPopped
-                                  ? 'star-pop-active'
-                                  : isFull || isHalf
-                                  ? 'scale-110'
-                                  : 'scale-100'
-                              }`}
+                              className="absolute inset-0 flex items-center justify-center"
+                              style={isHalf ? { clipPath: 'inset(0 50% 0 0)' } : undefined}
                             >
-                              <Star className="w-5 h-5 text-white/20" />
-                              {(isFull || isHalf) && (
-                                <div
-                                  className="absolute inset-0 flex items-center justify-center"
-                                  style={isHalf ? { clipPath: 'inset(0 50% 0 0)' } : undefined}
-                                >
-                                  <Star className="w-5 h-5 text-[#F5C518] fill-[#F5C518] drop-shadow-[0_0_10px_rgba(245,197,24,0.65)]" />
-                                </div>
-                              )}
+                              <Star className="w-5 h-5 text-[#F5C518] fill-[#F5C518] drop-shadow-[0_0_10px_rgba(245,197,24,0.65)]" />
                             </div>
-                          );
-                        })}
-                      </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
 
-                      <span className="text-xs font-mono font-bold tabular-nums min-w-[2.8rem] text-[#F5C518]">
-                        {displayMovieRating > 0 ? `${displayMovieRating.toFixed(1)} ★` : 'Rate'}
-                      </span>
-                    </div>
-                  )}
+                  <span className="text-xs font-mono font-bold tabular-nums min-w-[2.8rem] text-[#F5C518]">
+                    {displayMovieRating > 0 ? `${displayMovieRating.toFixed(1)} ★` : 'Rate'}
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         </div>
@@ -923,7 +985,7 @@ export const MediaDetailModal: React.FC = () => {
             )}
 
             {/* Community Reviews Section with Sleek Glass Cards & Frosted Spoiler Veil */}
-            <div className="px-5 sm:px-7 py-5 border-t border-white/[0.08] bg-[#0A0A0A]">
+            <div className="px-5 sm:px-7 py-5 border-t border-white/[0.08] bg-black/25">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
@@ -1447,11 +1509,11 @@ export const MediaDetailModal: React.FC = () => {
                 <div
                   key={rec.id}
                   onClick={() => fetchAndOpenMediaById(rec.id, rec.mediaType)}
-                  className="group cursor-pointer bg-black border border-white/[0.08] hover:border-[#F5C518] rounded-xl overflow-hidden transition-all"
+                  className="group cursor-pointer bg-black/60 border border-white/[0.08] hover:border-[#F5C518] rounded-xl overflow-hidden transition-all"
                 >
                   <div className="aspect-[2/3] overflow-hidden bg-neutral-900">
                     <img
-                      src={rec.posterUrl}
+                      src={resolvePosterUrl(rec.id, rec.posterUrl, rec)}
                       alt={rec.title}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform"
@@ -1474,6 +1536,13 @@ export const MediaDetailModal: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Alternate TMDB Poster Picker Modal */}
+      <PosterPickerModal
+        media={selectedMedia}
+        isOpen={isPosterPickerOpen}
+        onClose={() => setIsPosterPickerOpen(false)}
+      />
     </div>
   );
 };

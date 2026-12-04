@@ -35,6 +35,7 @@ export const ProfileView: React.FC = () => {
     mediaList,
     openMediaDetail,
     fetchAndOpenMediaById,
+    resolvePosterUrl,
     watchHistory,
     saveFavoriteFour,
     customLists,
@@ -937,7 +938,7 @@ export const ProfileView: React.FC = () => {
                   className="group relative aspect-[2/3] bg-black border border-white/[0.08] hover:border-[#F5C518] cursor-pointer overflow-hidden transition-colors"
                 >
                   <img
-                    src={entry.posterUrl}
+                    src={resolvePosterUrl(entry.mediaId, entry.posterUrl)}
                     alt={entry.mediaTitle}
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform"
@@ -1034,7 +1035,7 @@ export const ProfileView: React.FC = () => {
                     >
                       <div className="relative aspect-[2/3] overflow-hidden bg-neutral-900 mb-1.5">
                         <img
-                          src={m.posterUrl}
+                          src={resolvePosterUrl(m.id, m.posterUrl, m)}
                           alt={m.title}
                           referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"

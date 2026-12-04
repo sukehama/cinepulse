@@ -2,6 +2,7 @@ import express, { Request, Response } from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { handleStremioRequest } from './lib/stremioScrobbler';
 
 dotenv.config();
 
@@ -12,6 +13,11 @@ const app = express();
 const port = process.env.PORT || 3000;
 
 app.use(express.json());
+
+// Stremio Scrobbler Addon & Account Sync Routes (matches Vercel /api/stremio/* behavior)
+app.all('/api/stremio/*', (req: Request, res: Response) => {
+  void handleStremioRequest(req as any, res as any);
+});
 
 // Clean server-side API key configuration
 const TMDB_API_KEY = process.env.TMDB_API_KEY || '';

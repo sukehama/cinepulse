@@ -48,6 +48,7 @@ export const LogWatchModal: React.FC = () => {
     isEpisodeWatched,
     mediaList,
     fetchSeasonEpisodes,
+    resolvePosterUrl,
   } = useApp();
 
   const [activeMedia, setActiveMedia] = useState<MediaItem | null>(selectedMedia);
@@ -295,7 +296,7 @@ export const LogWatchModal: React.FC = () => {
         <div className="shrink-0 flex items-center justify-between gap-3 px-4 sm:px-5 py-3.5 border-b border-white/[0.08] bg-black/60">
           <div className="flex items-center gap-3 min-w-0">
             <img
-              src={currentItem.posterUrl}
+              src={resolvePosterUrl(currentItem.id, currentItem.posterUrl, currentItem)}
               alt={currentItem.title}
               referrerPolicy="no-referrer"
               className="w-10 h-14 object-cover bg-black border border-white/[0.15] rounded-lg shrink-0"

@@ -2,16 +2,17 @@ import React, { useRef, useState, useEffect, useCallback } from 'react';
 import { X, Download, Check, Link2, RectangleHorizontal, RectangleVertical, Loader2 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { MediaItem } from '../types';
+import { fetchMediaDetailsClient } from '../lib/tmdbClient';
 
 type CardRatio = '16:9' | '4:5';
 type CanvasDrawableImage = ImageBitmap | HTMLImageElement;
 
-function toProxyUrl(url?: string): string | null {
-  if (!url || !url.startsWith('https://')) return null;
-  return `/api/image-proxy?url=${encodeURIComponent(url)}`;
+function isCorsLoadableUrl(url?: string): url is string {
+  return Boolean(url && (url.startsWith('https://') || url.startsWith('data:')));
 }
 
 async function preloadCanvasBitmap(url: string): Promise<CanvasDrawableImage> {
+  if (!isCorsLoadableUrl(url)) throw new Error('invalid_image_url');
   const res = await fetch(url, { mode: 'cors' });
   if (!res.ok) throw new Error(`image_fetch_failed_${res.status}`);
   const blob = await res.blob();
@@ -40,30 +41,62 @@ async function preloadCanvasBitmap(url: string): Promise<CanvasDrawableImage> {
   });
 }
 
-async function loadMediaPosterForCanvas(item: MediaItem): Promise<CanvasDrawableImage | null> {
+async function loadMediaPosterForCanvas(
+  item: MediaItem,
+  resolvedPosterUrl?: string
+): Promise<{ poster: CanvasDrawableImage | null; backdropUrl?: string }> {
   const candidates: string[] = [];
-  const primaryProxy = toProxyUrl(item.posterUrl);
-  if (primaryProxy) candidates.push(primaryProxy);
-  if (item.imdbId && String(item.imdbId).startsWith('tt')) {
-    const metahubProxy = toProxyUrl(`https://images.metahub.space/poster/medium/${item.imdbId}/img`);
-    if (metahubProxy && !candidates.includes(metahubProxy)) {
-      candidates.push(metahubProxy);
-    }
-  }
-  if (item.backdropUrl) {
-    const bgProxy = toProxyUrl(item.backdropUrl);
-    if (bgProxy && !candidates.includes(bgProxy)) candidates.push(bgProxy);
-  }
+  const primaryUrl = resolvedPosterUrl || item.posterUrl;
+  if (isCorsLoadableUrl(primaryUrl)) candidates.push(primaryUrl);
 
   for (const src of candidates) {
     try {
       const bmp = await preloadCanvasBitmap(src);
-      return bmp;
+      return { poster: bmp, backdropUrl: item.backdropUrl };
     } catch {
-      // Try next fallback candidate
+      // Direct URL failed CORS (e.g., metahub.space); resolve TMDB URL client-side next
     }
   }
-  return null;
+
+  if (item.tmdbId > 0 || item.imdbId || item.title) {
+    try {
+      const details = await fetchMediaDetailsClient(
+        item.id,
+        item.mediaType,
+        item.tmdbId,
+        item.imdbId,
+        item.title
+      );
+      if (details) {
+        const tmdbCandidates = [details.posterUrl, details.backdropUrl].filter(isCorsLoadableUrl);
+        for (const src of tmdbCandidates) {
+          if (candidates.includes(src)) continue;
+          try {
+            const bmp = await preloadCanvasBitmap(src);
+            return {
+              poster: bmp,
+              backdropUrl: details.backdropUrl || details.posterUrl,
+            };
+          } catch {
+            // Try next TMDB asset
+          }
+        }
+      }
+    } catch {
+      // Fallback cleanly to vector poster card
+    }
+  }
+
+  if (isCorsLoadableUrl(item.backdropUrl) && !candidates.includes(item.backdropUrl)) {
+    try {
+      const bmp = await preloadCanvasBitmap(item.backdropUrl);
+      return { poster: bmp, backdropUrl: item.backdropUrl };
+    } catch {
+      // Ignore
+    }
+  }
+
+  return { poster: null };
 }
 
 function drawRoundedRectPath(
@@ -114,7 +147,7 @@ function drawCoverImage(
 }
 
 export const ProfileShowcaseModal: React.FC = () => {
-  const { isShowcaseModalOpen, setShowcaseModalOpen, currentUser, getMediaById } = useApp();
+  const { isShowcaseModalOpen, setShowcaseModalOpen, currentUser, getMediaById, resolvePosterUrl } = useApp();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   const [aspectRatio, setAspectRatio] = useState<CardRatio>('16:9');
@@ -239,21 +272,44 @@ export const ProfileShowcaseModal: React.FC = () => {
     canvas.width = W;
     canvas.height = H;
 
-    const backdropSource =
-      favoriteFour[0]?.backdropUrl || favoriteFour[0]?.posterUrl || currentUser.bannerUrl;
-    const proxyBackdrop = toProxyUrl(backdropSource);
-    const avatarUrlProxy = toProxyUrl(currentUser.avatarUrl);
-
-    // Preload ALL images (backdrop, avatar, and Top 4 posters) in parallel via CORS-safe Blobs BEFORE drawing
-    const [bgImg, avImg, loadedPosters] = await Promise.all([
-      proxyBackdrop ? preloadCanvasBitmap(proxyBackdrop).catch(() => null) : Promise.resolve(null),
-      avatarUrlProxy ? preloadCanvasBitmap(avatarUrlProxy).catch(() => null) : Promise.resolve(null),
+    const [avImg, posterResults] = await Promise.all([
+      isCorsLoadableUrl(currentUser.avatarUrl)
+        ? preloadCanvasBitmap(currentUser.avatarUrl).catch(() => null)
+        : Promise.resolve(null),
       Promise.all(
-        [0, 1, 2, 3].map((idx) =>
-          favoriteFour[idx] ? loadMediaPosterForCanvas(favoriteFour[idx]) : Promise.resolve(null)
-        )
+        [0, 1, 2, 3].map((idx) => {
+          const item = favoriteFour[idx];
+          if (!item) {
+            return Promise.resolve<{ poster: CanvasDrawableImage | null; backdropUrl?: string }>({
+              poster: null,
+            });
+          }
+          const resolvedUrl = resolvePosterUrl(item.id, item.posterUrl, item);
+          return loadMediaPosterForCanvas(item, resolvedUrl);
+        })
       ),
     ]);
+
+    const loadedPosters = posterResults.map((r) => r.poster);
+    const backdropCandidates = [
+      posterResults[0]?.backdropUrl,
+      favoriteFour[0]?.backdropUrl,
+      favoriteFour[0]?.posterUrl,
+      currentUser.bannerUrl,
+    ].filter(isCorsLoadableUrl);
+
+    let bgImg: CanvasDrawableImage | null = null;
+    for (const bgSrc of backdropCandidates) {
+      try {
+        bgImg = await preloadCanvasBitmap(bgSrc);
+        break;
+      } catch {
+        // Try next CORS-compatible backdrop source
+      }
+    }
+    if (!bgImg && loadedPosters[0]) {
+      bgImg = loadedPosters[0];
+    }
 
     const themeFrom = currentUser.themeGradient?.from || '#172554';
     const themeVia = currentUser.themeGradient?.via || themeFrom;
@@ -444,7 +500,7 @@ export const ProfileShowcaseModal: React.FC = () => {
     ctx.fillText('cinepulse.app · Film & Series Archive', padX, H - 36);
 
     setIsGenerating(false);
-  }, [aspectRatio, currentUser, favoriteFour]);
+  }, [aspectRatio, currentUser, favoriteFour, resolvePosterUrl]);
 
   useEffect(() => {
     if (!isShowcaseModalOpen) return;

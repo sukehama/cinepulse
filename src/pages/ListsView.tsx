@@ -26,6 +26,7 @@ export const ListsView: React.FC = () => {
     getMediaById,
     fetchAndOpenMediaById,
     searchUniversalCatalog,
+    resolvePosterUrl,
   } = useApp();
 
   const [showCreateForm, setShowCreateForm] = useState(false);
@@ -305,7 +306,7 @@ export const ListsView: React.FC = () => {
                         >
                           <div className="flex items-center gap-2.5 min-w-0">
                             <img
-                              src={m.posterUrl}
+                              src={resolvePosterUrl(m.id, m.posterUrl, m)}
                               alt={m.title}
                               referrerPolicy="no-referrer"
                               className="w-8 h-12 object-cover bg-neutral-900 shrink-0"

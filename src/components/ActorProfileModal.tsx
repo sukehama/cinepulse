@@ -41,7 +41,7 @@ function isActedRole(role: {
 }
 
 export const ActorProfileModal: React.FC = () => {
-  const { selectedActor, closeActorProfile, fetchAndOpenMediaById } = useApp();
+  const { selectedActor, closeActorProfile, fetchAndOpenMediaById, resolvePosterUrl } = useApp();
   const [filterType, setFilterType] = useState<PersonFilter>('all');
   const [showFullFilmography, setShowFullFilmography] = useState<boolean>(false);
   const [isBioExpanded, setIsBioExpanded] = useState<boolean>(false);
@@ -322,7 +322,7 @@ export const ActorProfileModal: React.FC = () => {
                       >
                         <div className="relative w-full aspect-[2/3] bg-neutral-900 overflow-hidden">
                           <img
-                            src={role.posterUrl}
+                            src={resolvePosterUrl(role.mediaId, role.posterUrl)}
                             alt={role.mediaTitle}
                             referrerPolicy="no-referrer"
                             loading="lazy"

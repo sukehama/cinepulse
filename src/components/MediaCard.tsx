@@ -10,10 +10,11 @@ interface MediaCardProps {
 }
 
 export const MediaCard: React.FC<MediaCardProps> = ({ media, onSelect }) => {
-  const { openMediaDetail, toggleWatchlist, isInWatchlist, isWatched, openLogModal } = useApp();
+  const { openMediaDetail, toggleWatchlist, isInWatchlist, isWatched, openLogModal, resolvePosterUrl } = useApp();
 
   const inWatchlist = isInWatchlist(media.id);
   const watched = isWatched(media.id);
+  const displayPosterUrl = resolvePosterUrl(media.id, media.posterUrl, media);
 
   const imdbScore = media.imdbRating || media.rating || 8.0;
   const rtScore = media.rottenTomatoes || Math.min(99, Math.max(68, Math.round(imdbScore * 10.2 - 2)));
@@ -42,7 +43,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({ media, onSelect }) => {
       {/* Edge-to-Edge Poster Image Container (2:3 Aspect Ratio) */}
       <div className="relative w-full aspect-[2/3] bg-black overflow-hidden select-none">
         <img
-          src={media.posterUrl}
+          src={displayPosterUrl}
           alt={media.title}
           referrerPolicy="no-referrer"
           loading="lazy"

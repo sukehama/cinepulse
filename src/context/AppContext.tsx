@@ -3,6 +3,7 @@ import {
   collection,
   doc,
   setDoc,
+  updateDoc,
   deleteDoc,
   getDoc,
   getDocs,
@@ -12,9 +13,17 @@ import {
   limit,
 } from 'firebase/firestore';
 import {
+  fetchMediaDetailsClient,
+  fetchSeasonEpisodesClient,
+  searchMultiClient,
+  lookupPersonClient,
+} from '../lib/tmdbClient';
+import {
   MediaItem,
+  MediaType,
   ActorProfile,
   WatchHistoryEntry,
+  ContinueWatchingItem,
   UserProfile,
   FriendActivity,
   CustomList,
@@ -171,7 +180,7 @@ interface AppContextType {
   // Universal Media Catalog
   mediaList: MediaItem[];
   upsertMediaItems: (items: MediaItem[]) => void;
-  getMediaById: (id: string) => MediaItem | undefined;
+  getMediaById: (id: string, preferredType?: MediaType) => MediaItem | undefined;
   fetchAndOpenMediaById: (
     id: string,
     type?: string,
@@ -180,6 +189,17 @@ interface AppContextType {
   fetchSeasonEpisodes: (media: MediaItem, seasonNumber: number) => Promise<MediaItem['episodes']>;
   searchUniversalCatalog: (query: string) => Promise<MediaItem[]>;
   isSearchingLive: boolean;
+
+  // Continue Watching & Stremio Scrobble Sync
+  continueWatching: ContinueWatchingItem[];
+  upsertContinueWatching: (item: ContinueWatchingItem) => Promise<void>;
+  markContinueWatchingWatched: (item: ContinueWatchingItem) => Promise<void>;
+  dismissContinueWatching: (mediaKey: string) => Promise<void>;
+  syncStremioAccountProgress: (options: {
+    email?: string;
+    password?: string;
+    authKey?: string;
+  }) => Promise<{ syncedContinue: number; autoCompleted: number; historyImported: number; authKey?: string }>;
 
   // Firebase Auth & Cloud Account
   firebaseUser: FirebaseUser | null;
@@ -206,6 +226,9 @@ interface AppContextType {
   updateThemeGradient: (gradient: UserProfile['themeGradient']) => Promise<void>;
   toggleFavoriteFour: (mediaId: string) => Promise<void>;
   saveFavoriteFour: (favoriteIds: string[]) => Promise<void>;
+  customPosters: Record<string, string>;
+  setCustomPoster: (mediaId: string, posterUrl: string | null, mediaHint?: Partial<MediaItem>) => Promise<void>;
+  resolvePosterUrl: (mediaId: string, fallbackUrl: string, mediaHint?: Partial<MediaItem>) => string;
 
   // Watch History & Diary
   watchHistory: WatchHistoryEntry[];
@@ -309,15 +332,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isShowcaseModalOpen, setShowcaseModalOpen] = useState(false);
   const [isThemeModalOpen, setThemeModalOpen] = useState(false);
 
+  const activeModalRequestIdRef = useRef(0);
+
   const [mediaList, setMediaList] = useState<MediaItem[]>(() => {
     try {
-      const saved = localStorage.getItem('cinepulse_known_media');
+      const saved = localStorage.getItem('cinepulse_known_media_v2');
       if (saved) {
         const extra: MediaItem[] = JSON.parse(saved);
         if (Array.isArray(extra) && extra.length > 0) {
           const map = new Map<string, MediaItem>(MEDIA_DATA.map((m) => [m.id, m]));
           extra.forEach((item) => {
-            if (item && item.id && !map.has(item.id)) {
+            if (!item || !item.id || map.has(item.id)) return;
+            // Reject stale corrupted entries matching known seed IMDb IDs with wrong TMDB IDs
+            const seedConflict = MEDIA_DATA.find(
+              (s) => s.imdbId && item.imdbId && s.imdbId === item.imdbId && s.tmdbId !== item.tmdbId
+            );
+            if (!seedConflict) {
               map.set(item.id, item);
             }
           });
@@ -342,9 +372,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!existing) {
           map.set(item.id, item);
           changed = true;
-        } else if (!existing.hydrated && item.hydrated) {
-          map.set(item.id, { ...existing, ...item });
-          changed = true;
+        } else {
+          // Strict identity guard: never overwrite an item with a different mediaType, IMDb ID, or TMDB ID
+          const typeConflict = existing.mediaType !== item.mediaType;
+          const imdbConflict =
+            Boolean(existing.imdbId && item.imdbId && existing.imdbId !== item.imdbId);
+          const tmdbConflict =
+            Boolean(existing.tmdbId > 0 && item.tmdbId > 0 && existing.tmdbId !== item.tmdbId);
+          if (typeConflict || imdbConflict || tmdbConflict) {
+            continue;
+          }
+          if (!existing.hydrated && item.hydrated) {
+            map.set(item.id, { ...existing, ...item });
+            changed = true;
+          }
         }
       }
       if (!changed) return prev;
@@ -359,7 +400,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             cast: (m.cast || []).slice(0, 8),
             episodes: undefined,
           }));
-        localStorage.setItem('cinepulse_known_media', JSON.stringify(extraToPersist));
+        localStorage.setItem('cinepulse_known_media_v2', JSON.stringify(extraToPersist));
       } catch {
         // ignore quota errors
       }
@@ -425,6 +466,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return SEED_COMMUNITY_REVIEWS;
   });
 
+  const [customPosters, setCustomPosters] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem('cinepulse_custom_posters');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
+
+  const [continueWatching, setContinueWatching] = useState<ContinueWatchingItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('cinepulse_continue_watching');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [];
+  });
+
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [communityMembers, setCommunityMembers] = useState<PublicMemberSummary[]>([]);
   const [friendActivities, setFriendActivities] = useState<FriendActivity[]>(FRIEND_ACTIVITIES);
@@ -438,9 +505,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const currentUser: UserProfile = useMemo(
     () => ({
       ...rawUser,
+      customPosters,
       stats: computedStats,
     }),
-    [rawUser, computedStats]
+    [rawUser, customPosters, computedStats]
   );
 
   // Sync Atmosphere Theme CSS variables globally
@@ -455,14 +523,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Local fallback persistence
   useEffect(() => {
+    try {
+      localStorage.setItem('cinepulse_custom_posters', JSON.stringify(customPosters));
+    } catch {
+      // ignore storage quota
+    }
     if (!firebaseUser) {
-      localStorage.setItem('cinepulse_user', JSON.stringify(rawUser));
+      localStorage.setItem('cinepulse_user', JSON.stringify({ ...rawUser, customPosters }));
       localStorage.setItem('cinepulse_history', JSON.stringify(watchHistory));
       localStorage.setItem('cinepulse_watchlist', JSON.stringify(watchlist));
       localStorage.setItem('cinepulse_lists', JSON.stringify(customLists));
+      localStorage.setItem('cinepulse_continue_watching', JSON.stringify(continueWatching));
     }
     localStorage.setItem('cinepulse_reviews', JSON.stringify(communityReviews));
-  }, [rawUser, watchHistory, watchlist, customLists, communityReviews, firebaseUser]);
+  }, [
+    rawUser,
+    customPosters,
+    watchHistory,
+    watchlist,
+    customLists,
+    continueWatching,
+    communityReviews,
+    firebaseUser,
+  ]);
 
   // ==============================================================
   // FIREBASE AUTH & REAL-TIME FIRESTORE SYNC
@@ -506,6 +589,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 ? parseThemeGradient(data.themeGradient)
                 : prev.themeGradient,
             }));
+
+            setCustomPosters(
+              data.customPosters && typeof data.customPosters === 'object' ? data.customPosters : {}
+            );
           } else {
             const pendingMeta = pendingSignupMetaRef.current;
             pendingSignupMetaRef.current = null;
@@ -537,10 +624,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               themeGradient: 'Obsidian Noir',
               bannerGradient: 'black',
               favoriteIds: [],
+              customPosters: {},
               createdAt: new Date().toISOString(),
               updatedAt: new Date().toISOString(),
             };
             await setDoc(userRef, initialProfile);
+            setCustomPosters({});
 
             await setDoc(doc(db, 'users', user.uid, 'private', 'account'), {
               email: user.email || '',
@@ -730,12 +819,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     );
 
+    const continueCol = collection(db, 'users', firebaseUser.uid, 'continueWatching');
+    const unsubContinue = onSnapshot(
+      continueCol,
+      (snapshot) => {
+        const items: ContinueWatchingItem[] = [];
+        snapshot.forEach((d) => {
+          const data = d.data();
+          items.push({
+            id: d.id,
+            userId: data.userId,
+            mediaId: data.mediaId || d.id,
+            imdbId: data.imdbId ?? undefined,
+            tmdbId: typeof data.tmdbId === 'number' ? data.tmdbId : undefined,
+            title: data.title || 'Untitled',
+            mediaType: data.mediaType === 'tv' ? 'tv' : 'movie',
+            posterUrl: data.posterUrl || '',
+            backdropUrl: data.backdropUrl || '',
+            releaseYear: typeof data.releaseYear === 'number' ? data.releaseYear : 2024,
+            seasonNumber: typeof data.seasonNumber === 'number' ? data.seasonNumber : undefined,
+            episodeNumber: typeof data.episodeNumber === 'number' ? data.episodeNumber : undefined,
+            episodeTitle: data.episodeTitle ?? undefined,
+            progressPercent: typeof data.progressPercent === 'number' ? data.progressPercent : 0,
+            elapsedMinutes: typeof data.elapsedMinutes === 'number' ? data.elapsedMinutes : 0,
+            totalMinutes: typeof data.totalMinutes === 'number' ? data.totalMinutes : 0,
+            remainingMinutes: typeof data.remainingMinutes === 'number' ? data.remainingMinutes : 0,
+            source: data.source || 'stremio',
+            updatedAt: data.updatedAt || '',
+          });
+        });
+        items.sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+        setContinueWatching(items);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, `users/${firebaseUser.uid}/continueWatching`);
+      }
+    );
+
     return () => {
       unsubHistory();
       unsubWatchlist();
       unsubLists();
       unsubReviews();
       unsubFriendships();
+      unsubContinue();
     };
   }, [firebaseUser]);
 
@@ -889,9 +1016,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       await firebaseSignOut();
       setFirebaseUser(null);
       setRawUser(CURRENT_USER);
+      setCustomPosters({});
       setWatchHistory([]);
       setWatchlist([]);
       setCustomLists([]);
+      setContinueWatching([]);
       setFriendships([]);
       setFriendActivities([]);
       setCommunityMembers([]);
@@ -900,43 +1029,93 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const isResolvedMediaMatching = (
+    resolved: MediaItem,
+    expectedType: MediaType,
+    existing?: MediaItem
+  ): boolean => {
+    if (resolved.mediaType !== expectedType) return false;
+    if (!existing) return true;
+    if (existing.imdbId && resolved.imdbId) {
+      return existing.imdbId === resolved.imdbId;
+    }
+    if (existing.tmdbId > 0 && resolved.tmdbId > 0) {
+      return existing.tmdbId === resolved.tmdbId;
+    }
+    return true;
+  };
+
   const hydrateMedia = async (
     id: string,
     type: string = 'movie',
-    existing?: MediaItem
+    existing?: MediaItem,
+    requestId?: number
   ) => {
-    const lookupId = existing?.tmdbId ? String(existing.tmdbId) : existing?.imdbId || id;
-    const cacheKey = `media_detail_${type}_${lookupId}`;
+    const cleanType: MediaType = type === 'tv' || type === 'series' ? 'tv' : 'movie';
+    const lookupKey = existing?.imdbId || (existing?.tmdbId ? `tmdb_${cleanType}_${existing.tmdbId}` : id);
+    const cacheKey = `media_detail_v2_${cleanType}_${lookupKey}`;
 
-    const cached = getCached<MediaItem>(cacheKey);
-    if (cached) {
-      const mergedCached: MediaItem = existing
+    const commitHydratedResult = (fullMedia: MediaItem) => {
+      if (!isResolvedMediaMatching(fullMedia, cleanType, existing)) {
+        if (existing && (requestId === undefined || requestId === activeModalRequestIdRef.current)) {
+          setSelectedMedia((curr) =>
+            curr && curr.id === existing.id && curr.mediaType === existing.mediaType
+              ? { ...curr, hydrated: true }
+              : curr
+          );
+        }
+        return;
+      }
+
+      const merged: MediaItem = existing
         ? {
             ...existing,
-            ...cached,
+            ...fullMedia,
             id: existing.id,
-            posterUrl: cached.posterUrl || existing.posterUrl,
-            backdropUrl: cached.backdropUrl || existing.backdropUrl,
-            logoUrl: cached.logoUrl || existing.logoUrl,
-            trailerYoutubeId: cached.trailerYoutubeId || existing.trailerYoutubeId,
-            imdbRating: existing.imdbRating || cached.imdbRating,
-            rottenTomatoes: existing.rottenTomatoes || cached.rottenTomatoes,
-            cast: cached.cast?.length > 0 ? cached.cast : existing.cast,
+            mediaType: cleanType,
+            posterUrl: fullMedia.posterUrl || existing.posterUrl,
+            backdropUrl: fullMedia.backdropUrl || existing.backdropUrl,
+            logoUrl: fullMedia.logoUrl || existing.logoUrl,
+            trailerYoutubeId: fullMedia.trailerYoutubeId || existing.trailerYoutubeId,
+            imdbRating: existing.imdbRating || fullMedia.imdbRating,
+            rottenTomatoes: existing.rottenTomatoes || fullMedia.rottenTomatoes,
+            cast: fullMedia.cast?.length > 0 ? fullMedia.cast : existing.cast,
             episodes:
-              cached.episodes && cached.episodes.length > 0 ? cached.episodes : existing.episodes,
+              fullMedia.episodes && fullMedia.episodes.length > 0
+                ? fullMedia.episodes
+                : existing.episodes,
             seasons:
-              cached.seasons && cached.seasons.length > 0 ? cached.seasons : existing.seasons,
+              fullMedia.seasons && fullMedia.seasons.length > 0
+                ? fullMedia.seasons
+                : existing.seasons,
+            alternatePosters:
+              fullMedia.alternatePosters && fullMedia.alternatePosters.length > 0
+                ? fullMedia.alternatePosters
+                : existing.alternatePosters,
             hydrated: true,
           }
-        : { ...cached, hydrated: true };
+        : { ...fullMedia, mediaType: cleanType, hydrated: true };
 
-      upsertMediaItems([mergedCached]);
+      upsertMediaItems([merged]);
+
+      if (requestId !== undefined && requestId !== activeModalRequestIdRef.current) {
+        return;
+      }
+
       setSelectedMedia((curr) => {
-        if (!curr || curr.id === mergedCached.id || (mergedCached.imdbId && curr.imdbId === mergedCached.imdbId)) {
-          return mergedCached;
-        }
-        return curr;
+        if (!curr) return curr;
+        if (curr.mediaType !== merged.mediaType) return curr;
+        const strictMatch =
+          curr.id === merged.id ||
+          (Boolean(merged.imdbId) && curr.imdbId === merged.imdbId) ||
+          (merged.tmdbId > 0 && curr.tmdbId === merged.tmdbId);
+        return strictMatch ? merged : curr;
       });
+    };
+
+    const cached = getCached<MediaItem>(cacheKey);
+    if (cached && isResolvedMediaMatching(cached, cleanType, existing)) {
+      commitHydratedResult(cached);
       return;
     }
 
@@ -944,16 +1123,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let reqPromise = mediaHydrateInFlight.get(cacheKey);
       if (!reqPromise) {
         reqPromise = (async () => {
-          const params = new URLSearchParams({
-            id: lookupId,
-            type,
-          });
-          if (existing?.tmdbId) params.set('tmdbId', String(existing.tmdbId));
-          if (existing?.imdbId) params.set('imdbId', existing.imdbId);
-
-          const res = await fetch(`/api/media/details?${params.toString()}`);
-          if (!res.ok) return null;
-          const fullMedia: MediaItem = await res.json();
+          const fullMedia = await fetchMediaDetailsClient(
+            id,
+            cleanType,
+            existing?.tmdbId,
+            existing?.imdbId,
+            existing?.title
+          );
+          if (!fullMedia) return null;
           setCached(cacheKey, fullMedia, 1000 * 60 * 30);
           return fullMedia;
         })();
@@ -964,61 +1141,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       mediaHydrateInFlight.delete(cacheKey);
 
       if (fullMedia) {
-        const merged: MediaItem = existing
-          ? {
-              ...existing,
-              ...fullMedia,
-              id: existing.id,
-              posterUrl: fullMedia.posterUrl || existing.posterUrl,
-              backdropUrl: fullMedia.backdropUrl || existing.backdropUrl,
-              logoUrl: fullMedia.logoUrl || existing.logoUrl,
-              trailerYoutubeId: fullMedia.trailerYoutubeId || existing.trailerYoutubeId,
-              imdbRating: existing.imdbRating || fullMedia.imdbRating,
-              rottenTomatoes: existing.rottenTomatoes || fullMedia.rottenTomatoes,
-              cast: fullMedia.cast?.length > 0 ? fullMedia.cast : existing.cast,
-              episodes:
-                fullMedia.episodes && fullMedia.episodes.length > 0
-                  ? fullMedia.episodes
-                  : existing.episodes,
-              seasons:
-                fullMedia.seasons && fullMedia.seasons.length > 0
-                  ? fullMedia.seasons
-                  : existing.seasons,
-              hydrated: true,
-            }
-          : { ...fullMedia, hydrated: true };
-
-        upsertMediaItems([merged]);
-        setSelectedMedia((curr) => {
-          if (!curr || curr.id === merged.id || (merged.imdbId && curr.imdbId === merged.imdbId)) {
-            return merged;
-          }
-          return curr;
-        });
-      } else if (existing) {
+        commitHydratedResult(fullMedia);
+      } else if (existing && (requestId === undefined || requestId === activeModalRequestIdRef.current)) {
         setSelectedMedia((curr) =>
-          curr && curr.id === existing.id ? { ...curr, hydrated: true } : curr
+          curr && curr.id === existing.id && curr.mediaType === existing.mediaType
+            ? { ...curr, hydrated: true }
+            : curr
         );
       }
     } catch {
       mediaHydrateInFlight.delete(cacheKey);
-      if (existing) {
+      if (existing && (requestId === undefined || requestId === activeModalRequestIdRef.current)) {
         setSelectedMedia((curr) =>
-          curr && curr.id === existing.id ? { ...curr, hydrated: true } : curr
+          curr && curr.id === existing.id && curr.mediaType === existing.mediaType
+            ? { ...curr, hydrated: true }
+            : curr
         );
       }
     }
   };
 
   const openMediaDetail = (media: MediaItem) => {
+    activeModalRequestIdRef.current += 1;
+    const reqId = activeModalRequestIdRef.current;
     upsertMediaItems([media]);
     setSelectedMedia(media);
     if (!media.hydrated) {
-      hydrateMedia(media.id, media.mediaType, media);
+      hydrateMedia(media.id, media.mediaType, media, reqId);
     }
   };
 
   const closeMediaDetail = () => {
+    activeModalRequestIdRef.current += 1;
     setSelectedMedia(null);
   };
 
@@ -1067,11 +1221,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       let fetchPromise = actorRequestInFlight.get(primaryCacheKey);
       if (!fetchPromise) {
         fetchPromise = (async () => {
-          const params = new URLSearchParams({ name: actorIdOrName });
-          if (numericPersonId) params.set('personId', numericPersonId);
-          const res = await fetch(`/api/actors/lookup?${params.toString()}`);
-          if (!res.ok) return null;
-          const data = await res.json();
+          const data = await lookupPersonClient(actorIdOrName, numericPersonId);
           if (!data || !data.name) return null;
 
           const mergedProfile: ActorProfile = {
@@ -1090,6 +1240,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             placeOfBirth: data.placeOfBirth || staticActor?.placeOfBirth || 'World Cinema Archive',
             birthday: data.birthday || staticActor?.birthday || '',
             knownFor: data.knownFor || options?.knownFor || staticActor?.knownFor || 'Acting',
+            primaryCraft: data.primaryCraft || staticActor?.primaryCraft,
             isLoading: false,
             roles:
               data.roles && data.roles.length > 0
@@ -1146,19 +1297,71 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setLogModalPrefill(null);
   };
 
-  const getMediaById = (id: string) => {
-    return mediaList.find(
-      (m) => m.id === id || m.imdbId === id || (m.tmdbId && String(m.tmdbId) === id)
+  const findMediaMatch = (id: string, preferredType?: MediaType): MediaItem | undefined => {
+    const typeOk = (m: MediaItem) => !preferredType || m.mediaType === preferredType;
+    return (
+      mediaList.find((m) => typeOk(m) && m.id === id) ||
+      mediaList.find((m) => m.id === id) ||
+      mediaList.find((m) => typeOk(m) && Boolean(m.imdbId) && m.imdbId === id) ||
+      mediaList.find(
+        (m) =>
+          typeOk(m) &&
+          Boolean(m.tmdbId) &&
+          (String(m.tmdbId) === id || `tmdb_${m.mediaType}_${m.tmdbId}` === id)
+      )
     );
   };
 
-  const getMediaAliases = (mediaId: string): Set<string> => {
+  const resolvePosterUrl = (
+    mediaId: string,
+    fallbackUrl: string,
+    mediaHint?: Partial<MediaItem>
+  ): string => {
+    if (customPosters[mediaId]) return customPosters[mediaId];
+    if (mediaHint?.imdbId && customPosters[mediaHint.imdbId]) {
+      return customPosters[mediaHint.imdbId];
+    }
+    if (mediaHint?.tmdbId) {
+      const scopedKey = `tmdb_${mediaHint.mediaType || 'movie'}_${mediaHint.tmdbId}`;
+      if (customPosters[scopedKey]) return customPosters[scopedKey];
+      if (customPosters[String(mediaHint.tmdbId)]) {
+        return customPosters[String(mediaHint.tmdbId)];
+      }
+    }
+    const found = findMediaMatch(mediaId, mediaHint?.mediaType);
+    if (found) {
+      if (customPosters[found.id]) return customPosters[found.id];
+      if (found.imdbId && customPosters[found.imdbId]) return customPosters[found.imdbId];
+      if (found.tmdbId) {
+        const scopedKey = `tmdb_${found.mediaType}_${found.tmdbId}`;
+        if (customPosters[scopedKey]) return customPosters[scopedKey];
+        if (customPosters[String(found.tmdbId)]) {
+          return customPosters[String(found.tmdbId)];
+        }
+      }
+    }
+    return fallbackUrl;
+  };
+
+  const getMediaById = (id: string, preferredType?: MediaType) => {
+    const found = findMediaMatch(id, preferredType);
+    if (!found) return undefined;
+    const resolvedPoster = resolvePosterUrl(found.id, found.posterUrl, found);
+    return resolvedPoster !== found.posterUrl
+      ? { ...found, posterUrl: resolvedPoster }
+      : found;
+  };
+
+  const getMediaAliases = (mediaId: string, preferredType?: MediaType): Set<string> => {
     const aliases = new Set<string>([mediaId]);
-    const found = getMediaById(mediaId);
+    const found = findMediaMatch(mediaId, preferredType);
     if (found) {
       aliases.add(found.id);
       if (found.imdbId) aliases.add(found.imdbId);
-      if (found.tmdbId) aliases.add(String(found.tmdbId));
+      if (found.tmdbId) {
+        aliases.add(`tmdb_${found.mediaType}_${found.tmdbId}`);
+        aliases.add(String(found.tmdbId));
+      }
     }
     return aliases;
   };
@@ -1168,20 +1371,36 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     type: string = 'movie',
     seedMedia?: Partial<MediaItem>
   ) => {
-    const cleanType = type === 'tv' || type === 'series' ? 'tv' : 'movie';
-    const existing = getMediaById(id);
-    if (existing) {
+    activeModalRequestIdRef.current += 1;
+    const reqId = activeModalRequestIdRef.current;
+
+    const cleanType: MediaType = type === 'tv' || type === 'series' ? 'tv' : 'movie';
+    const existing = getMediaById(id, cleanType);
+    if (existing && (!seedMedia?.imdbId || !existing.imdbId || seedMedia.imdbId === existing.imdbId)) {
       setSelectedMedia(existing);
       if (existing.hydrated) return;
-      await hydrateMedia(id, cleanType, existing);
+      await hydrateMedia(existing.id, cleanType, existing, reqId);
       return;
     }
 
-    const numericId = /^\d+$/.test(String(seedMedia?.tmdbId || id))
-      ? Number(seedMedia?.tmdbId || id)
-      : 0;
+    const numericId =
+      seedMedia?.tmdbId && Number(seedMedia.tmdbId) > 0
+        ? Number(seedMedia.tmdbId)
+        : /^\d+$/.test(String(id))
+        ? Number(id)
+        : /^tmdb_(movie|tv)_(\d+)$/.test(String(id))
+        ? Number(String(id).split('_')[2])
+        : 0;
+
+    const canonicalId =
+      id.startsWith('tt') || id.startsWith('tmdb_')
+        ? id
+        : numericId > 0
+        ? `tmdb_${cleanType}_${numericId}`
+        : id;
+
     const optimisticSeed: MediaItem = {
-      id,
+      id: canonicalId,
       tmdbId: numericId,
       imdbId: seedMedia?.imdbId || (String(id).startsWith('tt') ? id : undefined),
       title: seedMedia?.title || 'Loading title...',
@@ -1206,8 +1425,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       hydrated: false,
     };
 
+    upsertMediaItems([optimisticSeed]);
     setSelectedMedia(optimisticSeed);
-    await hydrateMedia(id, cleanType, optimisticSeed);
+    await hydrateMedia(canonicalId, cleanType, optimisticSeed, reqId);
   };
 
   const fetchSeasonEpisodes = async (
@@ -1241,18 +1461,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
 
     try {
-      const params = new URLSearchParams({
-        id: media.imdbId || media.id,
-        season: String(seasonNumber),
-      });
-      if (media.tmdbId) params.set('tmdbId', String(media.tmdbId));
-      if (media.imdbId) params.set('imdbId', media.imdbId);
-
-      const res = await fetch(`/api/media/season?${params.toString()}`);
-      if (!res.ok) return [];
-      const data = await res.json();
-      const fetchedEps = Array.isArray(data.episodes) ? data.episodes : [];
-      if (fetchedEps.length === 0) return [];
+      const fetchedEps = await fetchSeasonEpisodesClient(
+        media.imdbId || media.id,
+        seasonNumber,
+        media.tmdbId,
+        media.imdbId,
+        media.title
+      );
+      if (!fetchedEps || fetchedEps.length === 0) return [];
 
       setCached(seasonCacheKey, fetchedEps, 1000 * 60 * 30);
       applySeasonEps(fetchedEps);
@@ -1275,60 +1491,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setIsSearchingLive(true);
     try {
-      const res = await fetch(`/api/media/search?query=${encodeURIComponent(trimmed)}`);
-      const data = await res.json();
+      const result = await searchMultiClient(trimmed);
       setIsSearchingLive(false);
 
-      if (data.results && Array.isArray(data.results)) {
-        const liveItems: MediaItem[] = data.results
-          .filter((item: any) => item.type === 'movie' || item.type === 'tv')
-          .map((item: any) => {
-            const imdbScore = item.imdbRating || item.rating || 8.0;
-            const rtScore = Math.min(99, Math.max(68, Math.round(imdbScore * 10.2 - 2)));
-            const idKey = String(item.id || item.imdbId);
-            const rawNumeric = Number(item.tmdbId || item.id);
-            const tmdbId = Number.isFinite(rawNumeric) && rawNumeric > 0 ? rawNumeric : 0;
-            const hasValidImdb = Boolean(item.imdbId && String(item.imdbId).startsWith('tt'));
-
-            return {
-              id: idKey,
-              tmdbId,
-              imdbId: hasValidImdb ? String(item.imdbId) : undefined,
-              title: item.title,
-              mediaType: item.type === 'tv' ? 'tv' : 'movie',
-              releaseYear: item.releaseYear || 2024,
-              runtimeMinutes: item.runtimeMinutes || (item.type === 'tv' ? 45 : 120),
-              genres: item.genres || [item.type === 'tv' ? 'Series' : 'Cinema'],
-              director: item.director || '',
-              overview: item.overview || 'Synopsis from global database.',
-              posterUrl:
-                item.posterUrl ||
-                (hasValidImdb
-                  ? `https://images.metahub.space/poster/medium/${item.imdbId}/img`
-                  : 'https://images.tmdb.org/t/p/w342/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg'),
-              backdropUrl:
-                item.backdropUrl ||
-                (hasValidImdb
-                  ? `https://images.metahub.space/background/medium/${item.imdbId}/img`
-                  : ''),
-              logoUrl:
-                item.logoUrl ||
-                (hasValidImdb ? `https://images.metahub.space/logo/medium/${item.imdbId}/img` : undefined),
-              rating: imdbScore,
-              voteCount: item.voteCount || 1000,
-              imdbRating: imdbScore,
-              rottenTomatoes: rtScore,
-              trailerYoutubeId: '',
-              streamingPlatforms: ['Netflix', 'Max', 'Apple TV+', 'Prime Video'].slice(0, 3),
-              cast: [],
-            };
-          });
-
+      const liveItems: MediaItem[] = [...result.movies, ...result.series];
+      if (liveItems.length > 0) {
         setCached(cacheKey, liveItems, 1000 * 60 * 10);
         upsertMediaItems(liveItems);
-        return liveItems;
       }
-      return [];
+      return liveItems;
     } catch {
       setIsSearchingLive(false);
       return [];
@@ -2198,6 +2369,404 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const setCustomPoster = async (
+    mediaId: string,
+    posterUrl: string | null,
+    mediaHint?: Partial<MediaItem>
+  ) => {
+    const aliases = Array.from(getMediaAliases(mediaId));
+    if (mediaHint?.imdbId && !aliases.includes(mediaHint.imdbId)) aliases.push(mediaHint.imdbId);
+    if (mediaHint?.tmdbId && !aliases.includes(String(mediaHint.tmdbId))) {
+      aliases.push(String(mediaHint.tmdbId));
+    }
+
+    let nextMap: Record<string, string> = { ...customPosters };
+    // Remove any existing alias keys first so there are no stale overrides
+    for (const k of aliases) {
+      delete nextMap[k];
+    }
+
+    if (posterUrl && posterUrl.trim()) {
+      nextMap[mediaId] = posterUrl.trim();
+      // Keep bounded <= 200 entries matching firestore.rules
+      const entries = Object.entries(nextMap);
+      if (entries.length > 200) {
+        nextMap = Object.fromEntries(entries.slice(entries.length - 200));
+      }
+    }
+
+    setCustomPosters(nextMap);
+    try {
+      localStorage.setItem('cinepulse_custom_posters', JSON.stringify(nextMap));
+    } catch {
+      // ignore quota errors
+    }
+
+    if (firebaseUser) {
+      try {
+        await updateDoc(doc(db, 'users', firebaseUser.uid), {
+          customPosters: nextMap,
+          updatedAt: new Date().toISOString(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+      }
+    }
+  };
+
+  const upsertContinueWatching = async (item: ContinueWatchingItem) => {
+    const safeKey = item.id.replace(/[^a-zA-Z0-9_.\-:]/g, '_').slice(0, 128);
+    const normalized: ContinueWatchingItem = {
+      ...item,
+      id: safeKey,
+      userId: firebaseUser?.uid || item.userId || currentUser.id,
+      updatedAt: item.updatedAt || new Date().toISOString(),
+    };
+
+    setContinueWatching((prev) => {
+      const filtered = prev.filter((c) => c.id !== safeKey);
+      return [normalized, ...filtered];
+    });
+
+    if (firebaseUser) {
+      try {
+        await setDoc(doc(db, 'users', firebaseUser.uid, 'continueWatching', safeKey), {
+          id: safeKey,
+          userId: firebaseUser.uid,
+          mediaId: normalized.mediaId.slice(0, 128),
+          imdbId: normalized.imdbId ? normalized.imdbId.slice(0, 40) : null,
+          tmdbId: typeof normalized.tmdbId === 'number' ? normalized.tmdbId : null,
+          title: normalized.title.slice(0, 300),
+          mediaType: normalized.mediaType,
+          posterUrl: (normalized.posterUrl || '').slice(0, 1000),
+          backdropUrl: (normalized.backdropUrl || '').slice(0, 1000),
+          releaseYear: normalized.releaseYear || 2024,
+          seasonNumber: normalized.seasonNumber ?? null,
+          episodeNumber: normalized.episodeNumber ?? null,
+          episodeTitle: normalized.episodeTitle ? normalized.episodeTitle.slice(0, 300) : null,
+          progressPercent: Math.max(0, Math.min(100, Math.round(normalized.progressPercent))),
+          elapsedMinutes: Math.max(0, Math.min(2000, Math.round(normalized.elapsedMinutes))),
+          totalMinutes: Math.max(0, Math.min(2000, Math.round(normalized.totalMinutes))),
+          remainingMinutes: Math.max(0, Math.min(2000, Math.round(normalized.remainingMinutes))),
+          source: (normalized.source || 'stremio').slice(0, 40),
+          updatedAt: normalized.updatedAt.slice(0, 100),
+        });
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.WRITE,
+          `users/${firebaseUser.uid}/continueWatching/${safeKey}`
+        );
+      }
+    }
+  };
+
+  const dismissContinueWatching = async (mediaKey: string) => {
+    setContinueWatching((prev) => prev.filter((c) => c.id !== mediaKey));
+    if (firebaseUser) {
+      try {
+        await deleteDoc(doc(db, 'users', firebaseUser.uid, 'continueWatching', mediaKey));
+      } catch (err) {
+        handleFirestoreError(
+          err,
+          OperationType.DELETE,
+          `users/${firebaseUser.uid}/continueWatching/${mediaKey}`
+        );
+      }
+    }
+  };
+
+  const markContinueWatchingWatched = async (item: ContinueWatchingItem) => {
+    const todayStr = new Date().toISOString().split('T')[0];
+    const resolvedMedia = getMediaById(item.imdbId || item.mediaId, item.mediaType);
+    const canonicalMediaId = resolvedMedia?.id || item.mediaId;
+
+    await logWatchEntry({
+      mediaId: canonicalMediaId,
+      mediaTitle: item.title,
+      mediaType: item.mediaType,
+      posterUrl: item.posterUrl || resolvedMedia?.posterUrl || '',
+      releaseYear: item.releaseYear || resolvedMedia?.releaseYear || 2024,
+      watchedAt: todayStr,
+      userRating: 0,
+      isRewatch: false,
+      source: item.source || 'stremio',
+      seasonNumber: item.mediaType === 'tv' ? item.seasonNumber : undefined,
+      episodeNumber: item.mediaType === 'tv' ? item.episodeNumber : undefined,
+      episodeTitle: item.mediaType === 'tv' ? item.episodeTitle : undefined,
+    });
+
+    await dismissContinueWatching(item.id);
+
+    // For TV series, automatically queue the next episode if available
+    if (item.mediaType === 'tv' && item.seasonNumber && item.episodeNumber) {
+      try {
+        const sNum = item.seasonNumber;
+        const nextEpNum = item.episodeNumber + 1;
+        const eps = await fetchSeasonEpisodesClient(
+          canonicalMediaId,
+          sNum,
+          item.tmdbId || resolvedMedia?.tmdbId,
+          item.imdbId || resolvedMedia?.imdbId,
+          item.title
+        );
+        const nextInSeason = eps.find((e) => e.episodeNumber === nextEpNum);
+        let nextEp = nextInSeason;
+        let nextSeason = sNum;
+
+        if (!nextEp) {
+          const nextSeasonEps = await fetchSeasonEpisodesClient(
+            canonicalMediaId,
+            sNum + 1,
+            item.tmdbId || resolvedMedia?.tmdbId,
+            item.imdbId || resolvedMedia?.imdbId,
+            item.title
+          );
+          if (nextSeasonEps.length > 0) {
+            nextSeason = sNum + 1;
+            nextEp = nextSeasonEps[0];
+          }
+        }
+
+        if (nextEp) {
+          const totalMin = nextEp.runtimeMinutes || item.totalMinutes || 45;
+          const nextKey = `${(item.imdbId || canonicalMediaId).replace(/[^a-zA-Z0-9_-]/g, '_')}_s${nextSeason}e${nextEp.episodeNumber}`;
+          await upsertContinueWatching({
+            id: nextKey,
+            mediaId: canonicalMediaId,
+            imdbId: item.imdbId || resolvedMedia?.imdbId,
+            tmdbId: item.tmdbId || resolvedMedia?.tmdbId,
+            title: item.title,
+            mediaType: 'tv',
+            posterUrl: item.posterUrl || resolvedMedia?.posterUrl || '',
+            backdropUrl: nextEp.thumbnail || item.backdropUrl || resolvedMedia?.backdropUrl || '',
+            releaseYear: item.releaseYear || resolvedMedia?.releaseYear || 2024,
+            seasonNumber: nextSeason,
+            episodeNumber: nextEp.episodeNumber,
+            episodeTitle: nextEp.title,
+            progressPercent: 0,
+            elapsedMinutes: 0,
+            totalMinutes: totalMin,
+            remainingMinutes: totalMin,
+            source: 'stremio',
+            updatedAt: new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Ignore next episode auto-queue error gracefully
+      }
+    }
+  };
+
+  const syncStremioAccountProgress = async (options: {
+    email?: string;
+    password?: string;
+    authKey?: string;
+  }) => {
+    let activeAuthKey = (options.authKey || '').trim();
+
+    if (!activeAuthKey && options.email && options.password) {
+      const loginPayload = {
+        authKey: null,
+        email: options.email.trim(),
+        password: options.password,
+      };
+      let loginData: any = null;
+      try {
+        const res = await fetch('https://api.strem.io/api/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(loginPayload),
+        });
+        if (res.ok) loginData = await res.json();
+      } catch {
+        // fallback via same-origin proxy
+      }
+      if (!loginData) {
+        const proxyRes = await fetch('/api/stremio/sync-account', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action: 'login', email: loginPayload.email, password: loginPayload.password }),
+        });
+        if (proxyRes.ok) loginData = await proxyRes.json();
+      }
+      if (loginData?.error) {
+        throw new Error(loginData.error.message || 'Stremio login failed');
+      }
+      activeAuthKey = loginData?.result?.authKey || '';
+    }
+
+    if (!activeAuthKey) {
+      throw new Error('Provide your Stremio AuthKey or Stremio email & password.');
+    }
+
+    let datastoreData: any = null;
+    try {
+      const res = await fetch('https://api.strem.io/api/datastoreGet', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ authKey: activeAuthKey, collection: 'libraryItem', all: true }),
+      });
+      if (res.ok) datastoreData = await res.json();
+    } catch {
+      // fallback via same-origin proxy
+    }
+
+    if (!datastoreData) {
+      const proxyRes = await fetch('/api/stremio/sync-account', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'datastoreGet', authKey: activeAuthKey }),
+      });
+      if (proxyRes.ok) datastoreData = await proxyRes.json();
+    }
+
+    if (datastoreData?.error) {
+      throw new Error(datastoreData.error.message || 'Failed to read Stremio library');
+    }
+
+    const libraryItems: any[] = Array.isArray(datastoreData?.result) ? datastoreData.result : [];
+    const activeItems = libraryItems
+      .filter((it) => !it?.removed && typeof it?._id === 'string' && it._id.startsWith('tt'))
+      .sort((a, b) =>
+        String(b?.state?.lastWatched || '').localeCompare(String(a?.state?.lastWatched || ''))
+      )
+      .slice(0, 30);
+
+    let syncedContinue = 0;
+    let autoCompleted = 0;
+    let historyImported = 0;
+    const nowMs = Date.now();
+    const twelveHoursMs = 12 * 60 * 60 * 1000;
+
+    for (const item of activeItems) {
+      const state = item.state || {};
+      const stremioType: MediaType = item.type === 'series' || item.type === 'tv' ? 'tv' : 'movie';
+      const videoId = String(state.video_id || item._id);
+      const vidParts = videoId.split(':');
+      const imdbId = vidParts[0]?.startsWith('tt') ? vidParts[0] : item._id;
+      const seasonNumber =
+        stremioType === 'tv' && vidParts[1] && /^\d+$/.test(vidParts[1])
+          ? parseInt(vidParts[1], 10)
+          : undefined;
+      const episodeNumber =
+        stremioType === 'tv' && vidParts[2] && /^\d+$/.test(vidParts[2])
+          ? parseInt(vidParts[2], 10)
+          : undefined;
+
+      const durationMs = Number(state.duration) || 0;
+      const timeOffsetMs = Number(state.timeOffset) || 0;
+      const timesWatched = Number(state.timesWatched) || 0;
+
+      // Resolve cached/TMDB metadata for clean posters, backdrops & runtimes
+      let details = getMediaById(imdbId, stremioType);
+      if (!details) {
+        const fetched = await fetchMediaDetailsClient(imdbId, stremioType, undefined, imdbId, item.name);
+        if (fetched) {
+          upsertMediaItems([fetched]);
+          details = fetched;
+        }
+      }
+
+      const defaultMin = details?.runtimeMinutes || (stremioType === 'tv' ? 45 : 115);
+      const totalMinutes = durationMs > 60000 ? Math.round(durationMs / 60000) : defaultMin;
+      const elapsedMinutes = timeOffsetMs > 0 ? Math.round(timeOffsetMs / 60000) : 0;
+      const remainingMinutes = Math.max(0, totalMinutes - elapsedMinutes);
+      const progressPercent =
+        durationMs > 0
+          ? Math.min(100, Math.max(0, Math.round((timeOffsetMs / durationMs) * 100)))
+          : 0;
+
+      let epTitle: string | undefined;
+      if (stremioType === 'tv' && seasonNumber && episodeNumber) {
+        const epMatch = details?.episodes?.find(
+          (e) => e.season === seasonNumber && e.episodeNumber === episodeNumber
+        );
+        epTitle = epMatch?.title || `Episode ${episodeNumber}`;
+      }
+
+      const watchedAtIso =
+        typeof state.lastWatched === 'string' && state.lastWatched.length >= 10
+          ? state.lastWatched.slice(0, 10)
+          : new Date().toISOString().split('T')[0];
+
+      const lastWatchedMs = state.lastWatched ? Date.parse(state.lastWatched) : nowMs;
+      const aliases = getMediaAliases(details?.id || imdbId, stremioType);
+      const isDuplicateRecent = watchHistory.some((h) => {
+        if (!aliases.has(h.mediaId)) return false;
+        if (stremioType === 'tv' && seasonNumber && episodeNumber) {
+          if (h.seasonNumber !== seasonNumber || h.episodeNumber !== episodeNumber) return false;
+        }
+        const entryMs = h.watchedAt ? Date.parse(h.watchedAt) : 0;
+        return Math.abs((Number.isFinite(lastWatchedMs) ? lastWatchedMs : nowMs) - entryMs) < twelveHoursMs;
+      });
+
+      const isFinal20Complete =
+        timeOffsetMs > 0 && durationMs > 0 && (remainingMinutes <= 20 || progressPercent >= 85);
+
+      const mediaKey =
+        stremioType === 'tv' && seasonNumber && episodeNumber
+          ? `${imdbId}_s${seasonNumber}e${episodeNumber}`
+          : imdbId;
+
+      if (isFinal20Complete || (timesWatched > 0 && elapsedMinutes === 0)) {
+        if (!isDuplicateRecent) {
+          await logWatchEntry({
+            mediaId: details?.id || imdbId,
+            mediaTitle: details?.title || item.name || imdbId,
+            mediaType: stremioType,
+            posterUrl:
+              details?.posterUrl ||
+              item.poster ||
+              `https://images.metahub.space/poster/medium/${imdbId}/img`,
+            releaseYear: details?.releaseYear || parseInt(String(item.year || 2024), 10) || 2024,
+            watchedAt: watchedAtIso,
+            userRating: 0,
+            isRewatch: false,
+            source: 'stremio',
+            seasonNumber,
+            episodeNumber,
+            episodeTitle: epTitle,
+          });
+          if (isFinal20Complete) autoCompleted += 1;
+          else historyImported += 1;
+        }
+        if (continueWatching.some((c) => c.id === mediaKey)) {
+          await dismissContinueWatching(mediaKey);
+        }
+      } else if (elapsedMinutes >= 1 && remainingMinutes > 20 && progressPercent < 85) {
+        await upsertContinueWatching({
+          id: mediaKey,
+          mediaId: details?.id || imdbId,
+          imdbId,
+          tmdbId: details?.tmdbId,
+          title: details?.title || item.name || imdbId,
+          mediaType: stremioType,
+          posterUrl:
+            details?.posterUrl ||
+            item.poster ||
+            `https://images.metahub.space/poster/medium/${imdbId}/img`,
+          backdropUrl:
+            details?.backdropUrl ||
+            `https://images.metahub.space/background/medium/${imdbId}/img`,
+          releaseYear: details?.releaseYear || parseInt(String(item.year || 2024), 10) || 2024,
+          seasonNumber,
+          episodeNumber,
+          episodeTitle: epTitle,
+          progressPercent,
+          elapsedMinutes,
+          totalMinutes,
+          remainingMinutes,
+          source: 'stremio',
+          updatedAt: state.lastWatched || new Date().toISOString(),
+        });
+        syncedContinue += 1;
+      }
+    }
+
+    return { syncedContinue, autoCompleted, historyImported, authKey: activeAuthKey };
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -2226,6 +2795,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchSeasonEpisodes,
         searchUniversalCatalog,
         isSearchingLive,
+        continueWatching,
+        upsertContinueWatching,
+        markContinueWatchingWatched,
+        dismissContinueWatching,
+        syncStremioAccountProgress,
         firebaseUser,
         isAuthLoading,
         isAuthModalOpen,
@@ -2243,6 +2817,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateThemeGradient,
         toggleFavoriteFour,
         saveFavoriteFour,
+        customPosters,
+        setCustomPoster,
+        resolvePosterUrl,
         watchHistory,
         logWatchEntry,
         updateWatchEntry,

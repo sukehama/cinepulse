@@ -103,7 +103,7 @@ export const MEDIA_DATA: MediaItem[] = [
   },
   {
     id: 'severance',
-    tmdbId: 95557,
+    tmdbId: 95396,
     imdbId: 'tt11280740',
     title: 'Severance',
     mediaType: 'tv',

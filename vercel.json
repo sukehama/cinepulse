@@ -1,0 +1,12 @@
+{
+  "rewrites": [
+    {
+      "source": "/api/stremio/:path*",
+      "destination": "/api/stremio"
+    },
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

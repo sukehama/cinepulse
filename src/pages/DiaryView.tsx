@@ -60,6 +60,7 @@ export const DiaryView: React.FC = () => {
     openLogModal,
     getMediaById,
     fetchAndOpenMediaById,
+    resolvePosterUrl,
   } = useApp();
 
   const [mediaFilter, setMediaFilter] = useState<DiaryFilter>('all');
@@ -304,7 +305,7 @@ export const DiaryView: React.FC = () => {
                           className="flex items-center gap-3 min-w-0 flex-1 cursor-pointer"
                         >
                           <img
-                            src={entry.posterUrl}
+                            src={resolvePosterUrl(entry.mediaId, entry.posterUrl)}
                             alt={cleanTitle}
                             referrerPolicy="no-referrer"
                             onError={(e) => {

@@ -18,6 +18,7 @@ import { MediaCard } from '../components/MediaCard';
 import { ACTORS_DATA } from '../data/actorsData';
 import { MediaItem, PublicMemberSummary } from '../types';
 import { getCached, setCached } from '../lib/mediaCache';
+import { searchMultiClient } from '../lib/tmdbClient';
 
 interface SearchPersonItem {
   id: string;
@@ -96,7 +97,7 @@ export const SearchView: React.FC = () => {
     }
 
     const qLower = trimmed.toLowerCase();
-    const cacheKey = `search_multi_v2_${qLower}`;
+    const cacheKey = `search_multi_v4_${qLower}`;
     const cached = getCached<CachedSearchPayload>(cacheKey);
     if (cached) {
       upsertMediaItems([...cached.movies, ...cached.series]);
@@ -109,45 +110,6 @@ export const SearchView: React.FC = () => {
     let cancelled = false;
 
     const timer = setTimeout(async () => {
-      const formatItems = (list: any[], type: 'movie' | 'tv'): MediaItem[] =>
-        (list || []).map((m: any) => {
-          const imdbScore = m.imdbRating || m.rating || 8.0;
-          const rtScore = Math.min(99, Math.max(68, Math.round(imdbScore * 10.2 - 2)));
-          const idKey = String(m.imdbId || m.id);
-          const rawNum = Number(m.tmdbId || m.id);
-          const tmdbId = Number.isFinite(rawNum) && rawNum > 0 ? rawNum : 0;
-          const hasValidImdb = Boolean(m.imdbId && String(m.imdbId).startsWith('tt'));
-
-          return {
-            id: idKey,
-            tmdbId,
-            imdbId: hasValidImdb ? String(m.imdbId) : undefined,
-            title: m.title,
-            mediaType: type,
-            releaseYear: m.releaseYear || 2024,
-            runtimeMinutes: m.runtimeMinutes || (type === 'tv' ? 45 : 120),
-            genres: m.genres || [type === 'movie' ? 'Cinema' : 'Series'],
-            director: m.director || '',
-            overview: m.overview || 'Synopsis from global archive.',
-            posterUrl:
-              m.posterUrl ||
-              (hasValidImdb
-                ? `https://images.metahub.space/poster/medium/${m.imdbId}/img`
-                : 'https://images.tmdb.org/t/p/w342/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg'),
-            backdropUrl:
-              m.backdropUrl ||
-              (hasValidImdb ? `https://images.metahub.space/background/medium/${m.imdbId}/img` : ''),
-            logoUrl: hasValidImdb ? `https://images.metahub.space/logo/medium/${m.imdbId}/img` : undefined,
-            rating: imdbScore,
-            voteCount: m.voteCount || 1000,
-            imdbRating: imdbScore,
-            rottenTomatoes: rtScore,
-            trailerYoutubeId: '',
-            streamingPlatforms: ['Netflix', 'Max', 'Apple TV+', 'Prime Video'].slice(0, 3),
-            cast: [],
-          };
-        });
-
       const localMatches = mediaList.filter(
         (m) =>
           m.title.toLowerCase().includes(qLower) ||
@@ -167,39 +129,26 @@ export const SearchView: React.FC = () => {
         }));
 
       try {
-        const res = await fetch(`/api/media/search?query=${encodeURIComponent(trimmed)}`);
-        if (!cancelled && res.ok) {
-          const data = await res.json();
-
-          const apiMovies = formatItems(
-            data.movies || (data.results || []).filter((r: any) => r.type === 'movie'),
-            'movie'
-          );
-          const apiSeries = formatItems(
-            data.series || (data.results || []).filter((r: any) => r.type === 'tv'),
-            'tv'
-          );
-
+        const data = await searchMultiClient(trimmed);
+        if (!cancelled) {
           const mergeById = (primary: MediaItem[], fallback: MediaItem[]) => {
             const seen = new Set(primary.map((i) => i.id));
             return [...primary, ...fallback.filter((f) => !seen.has(f.id))];
           };
 
           const movies = mergeById(
-            apiMovies,
+            data.movies || [],
             localMatches.filter((m) => m.mediaType === 'movie')
           );
           const series = mergeById(
-            apiSeries,
+            data.series || [],
             localMatches.filter((m) => m.mediaType === 'tv')
           );
 
-          const apiActorMatches: SearchPersonItem[] = (data.actors || []).map((a: any) => ({
-            id: String(a.id || a.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')),
+          const apiActorMatches: SearchPersonItem[] = (data.actors || []).map((a) => ({
+            id: a.id,
             name: a.name,
-            photoUrl:
-              a.photoUrl ||
-              `https://ui-avatars.com/api/?name=${encodeURIComponent(a.name)}&background=18181b&color=F5C518&size=185&bold=true`,
+            photoUrl: a.photoUrl,
             knownFor: a.knownFor || 'Actor / Creator',
             hasPhoto: a.hasPhoto !== false,
             popularity: typeof a.popularity === 'number' ? a.popularity : 0,
@@ -216,12 +165,6 @@ export const SearchView: React.FC = () => {
           setCached(cacheKey, payload, 1000 * 60 * 10);
           upsertMediaItems([...movies, ...series]);
           setSearchResults(payload);
-        } else if (!cancelled) {
-          setSearchResults({
-            movies: localMatches.filter((m) => m.mediaType === 'movie'),
-            series: localMatches.filter((m) => m.mediaType === 'tv'),
-            actors: localActorMatches,
-          });
         }
       } catch {
         if (!cancelled) {

@@ -28,7 +28,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName']) &&
-             data.keys().hasOnly(['uid', 'displayName', 'displayNameLower', 'handle', 'handleLower', 'photoURL', 'bannerUrl', 'bio', 'themeGradient', 'bannerGradient', 'favoriteIds', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['uid', 'displayName', 'displayNameLower', 'handle', 'handleLower', 'photoURL', 'bannerUrl', 'bio', 'themeGradient', 'bannerGradient', 'favoriteIds', 'customPosters', 'createdAt', 'updatedAt']) &&
              data.uid is string && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() <= 100 &&
              (!('displayNameLower' in data) || (data.displayNameLower is string && data.displayNameLower.size() <= 100)) &&
@@ -39,7 +39,8 @@ service cloud.firestore {
              (!('bio' in data) || (data.bio is string && data.bio.size() <= 500)) &&
              (!('themeGradient' in data) || (data.themeGradient is string && data.themeGradient.size() <= 100)) &&
              (!('bannerGradient' in data) || (data.bannerGradient is string && data.bannerGradient.size() <= 100)) &&
-             (!('favoriteIds' in data) || (data.favoriteIds is list && data.favoriteIds.size() <= 10));
+             (!('favoriteIds' in data) || (data.favoriteIds is list && data.favoriteIds.size() <= 10)) &&
+             (!('customPosters' in data) || (data.customPosters is map && data.customPosters.size() <= 200));
     }
 
     function isValidHistoryItem(data) {
@@ -115,12 +116,37 @@ service cloud.firestore {
              (!('recipientHandle' in data) || (data.recipientHandle is string && data.recipientHandle.size() <= 64)) &&
              (!('requesterAvatar' in data) || (data.requesterAvatar is string && data.requesterAvatar.size() <= 1000)) &&
              (!('recipientAvatar' in data) || (data.recipientAvatar is string && data.recipientAvatar.size() <= 1000)) &&
-             data.status in ['pending', 'accepted', 'declined'];
+              data.status in ['pending', 'accepted', 'declined'];
+    }
+
+    function isValidContinueWatchingItem(data) {
+      return data.keys().hasAll(['userId', 'mediaId', 'title', 'mediaType', 'progressPercent', 'updatedAt']) &&
+             data.keys().hasOnly(['id', 'userId', 'mediaId', 'imdbId', 'tmdbId', 'title', 'mediaType', 'posterUrl', 'backdropUrl', 'releaseYear', 'seasonNumber', 'episodeNumber', 'episodeTitle', 'progressPercent', 'elapsedMinutes', 'totalMinutes', 'remainingMinutes', 'source', 'updatedAt']) &&
+             data.userId == request.auth.uid &&
+             data.userId is string && data.userId.size() <= 128 &&
+             data.mediaId is string && data.mediaId.size() > 0 && data.mediaId.size() <= 128 &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
+             data.mediaType in ['movie', 'tv'] &&
+             data.progressPercent is number && data.progressPercent >= 0 && data.progressPercent <= 100 &&
+             data.updatedAt is string && data.updatedAt.size() <= 100 &&
+             (!('id' in data) || (data.id is string && data.id.size() <= 128)) &&
+             (!('imdbId' in data) || data.imdbId == null || (data.imdbId is string && data.imdbId.size() <= 40)) &&
+             (!('tmdbId' in data) || data.tmdbId == null || data.tmdbId is number) &&
+             (!('posterUrl' in data) || (data.posterUrl is string && data.posterUrl.size() <= 1000)) &&
+             (!('backdropUrl' in data) || (data.backdropUrl is string && data.backdropUrl.size() <= 1000)) &&
+             (!('releaseYear' in data) || data.releaseYear is number) &&
+             (!('seasonNumber' in data) || data.seasonNumber == null || (data.seasonNumber is number && data.seasonNumber >= 0 && data.seasonNumber <= 500)) &&
+             (!('episodeNumber' in data) || data.episodeNumber == null || (data.episodeNumber is number && data.episodeNumber >= 0 && data.episodeNumber <= 5000)) &&
+             (!('episodeTitle' in data) || data.episodeTitle == null || (data.episodeTitle is string && data.episodeTitle.size() <= 300)) &&
+             (!('elapsedMinutes' in data) || (data.elapsedMinutes is number && data.elapsedMinutes >= 0 && data.elapsedMinutes <= 2000)) &&
+             (!('totalMinutes' in data) || (data.totalMinutes is number && data.totalMinutes >= 0 && data.totalMinutes <= 2000)) &&
+             (!('remainingMinutes' in data) || (data.remainingMinutes is number && data.remainingMinutes >= 0 && data.remainingMinutes <= 2000)) &&
+             (!('source' in data) || (data.source is string && data.source.size() <= 40));
     }
 
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow create, update: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming());
+      allow create, update: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming()) && incoming().uid == userId;
       allow delete: if isOwner(userId);
 
       match /private/{docId} {
@@ -142,6 +168,12 @@ service cloud.firestore {
       match /lists/{listId} {
         allow read: if isSignedIn();
         allow create, update: if isOwner(userId) && isValidId(listId) && isValidCustomList(incoming());
+        allow delete: if isOwner(userId);
+      }
+
+      match /continueWatching/{mediaKey} {
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidId(mediaKey) && isValidContinueWatchingItem(incoming());
         allow delete: if isOwner(userId);
       }
     }

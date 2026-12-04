@@ -8,6 +8,11 @@ import {
   UploadCloud,
   CheckCircle2,
   Check,
+  Copy,
+  Tv,
+  ExternalLink,
+  KeyRound,
+  AlertCircle,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { THEME_PRESETS } from './ThemeSelectorModal';
@@ -18,17 +23,73 @@ export const SettingsModal: React.FC = () => {
     isSettingsModalOpen,
     setSettingsModalOpen,
     currentUser,
+    firebaseUser,
+    setAuthModalOpen,
     updateThemeGradient,
     importHistorySource,
+    syncStremioAccountProgress,
     watchHistory,
     watchlist,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'sync' | 'theme' | 'data' | 'api'>('sync');
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
 
+  // Stremio Scrobbler & Account Sync state
+  const [stremioMode, setStremioMode] = useState<'authKey' | 'credentials'>('authKey');
+  const [stremioAuthKey, setStremioAuthKey] = useState('');
+  const [stremioEmail, setStremioEmail] = useState('');
+  const [stremioPassword, setStremioPassword] = useState('');
+  const [isSyncingStremio, setIsSyncingStremio] = useState(false);
+  const [copiedAddonUrl, setCopiedAddonUrl] = useState(false);
+
   if (!isSettingsModalOpen) return null;
+
+  const scrobblerUserId = firebaseUser?.uid || currentUser.id;
+  const manifestUrl =
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/api/stremio/${encodeURIComponent(scrobblerUserId)}/manifest.json`
+      : `/api/stremio/${encodeURIComponent(scrobblerUserId)}/manifest.json`;
+  const stremioInstallHref =
+    typeof window !== 'undefined'
+      ? `stremio://${window.location.host}/api/stremio/${encodeURIComponent(scrobblerUserId)}/manifest.json`
+      : '#';
+
+  const handleCopyAddonUrl = async () => {
+    try {
+      await navigator.clipboard.writeText(manifestUrl);
+      setCopiedAddonUrl(true);
+      setTimeout(() => setCopiedAddonUrl(false), 2500);
+    } catch {
+      setSyncError('Unable to copy automatically. Select and copy the Addon URL manually.');
+    }
+  };
+
+  const handleStremioAccountSync = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSyncError(null);
+    setSyncStatus(null);
+    setIsSyncingStremio(true);
+
+    try {
+      const summary = await syncStremioAccountProgress(
+        stremioMode === 'authKey'
+          ? { authKey: stremioAuthKey }
+          : { email: stremioEmail, password: stremioPassword }
+      );
+      setStremioPassword('');
+      setSyncStatus(
+        `Stremio synced: ${summary.syncedContinue} active in Continue Watching, ${summary.autoCompleted} auto-completed (final 20m), ${summary.historyImported} watched imported.`
+      );
+      setTimeout(() => setSyncStatus(null), 7000);
+    } catch (err) {
+      setSyncError(err instanceof Error ? err.message : 'Failed to sync Stremio progress.');
+    } finally {
+      setIsSyncingStremio(false);
+    }
+  };
 
   const handleTestImport = (source: 'trakt' | 'letterboxd' | 'netflix') => {
     setIsProcessing(true);
@@ -170,9 +231,169 @@ export const SettingsModal: React.FC = () => {
             </div>
           )}
 
+          {syncError && (
+            <div className="p-3 bg-red-500/10 border border-red-500/35 text-red-300 text-xs flex items-center gap-2 rounded-lg">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{syncError}</span>
+            </div>
+          )}
+
           {/* Tab 1: Sync & Importers */}
           {activeTab === 'sync' && (
             <div className="space-y-4">
+              {/* Stremio Live Scrobbler & Account Sync */}
+              <div className="p-4 bg-black border border-[#F5C518]/30 rounded-xl space-y-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <Tv className="w-4 h-4 text-[#F5C518]" />
+                      <span className="font-bold text-sm text-white">
+                        Stremio Scrobbler &amp; Account Sync
+                      </span>
+                    </div>
+                    <p className="text-xs text-[#9BA1A6] mt-1 leading-relaxed">
+                      Movies &amp; episodes with &gt;20m left appear in <span className="text-white font-semibold">Continue Watching</span>; reaching the final 20m (or ≥85%) auto-logs <span className="text-white font-semibold">Watched</span> and queues the next episode.
+                    </p>
+                  </div>
+                </div>
+
+                {!firebaseUser && (
+                  <div className="p-2.5 bg-white/[0.04] border border-white/[0.1] rounded-lg flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-[#9BA1A6]">
+                      Sign in for your personal cloud-synced scrobbler URL.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setAuthModalOpen(true)}
+                      className="px-2.5 py-1 rounded bg-[#F5C518] text-black text-[11px] font-black uppercase tracking-wider shrink-0"
+                    >
+                      Sign In
+                    </button>
+                  </div>
+                )}
+
+                {/* Personal Addon URL & Install Actions */}
+                <div className="space-y-2">
+                  <label className="block text-[10px] font-bold uppercase tracking-wider text-[#9BA1A6]">
+                    Personal Stremio Addon Manifest URL
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={manifestUrl}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="flex-1 min-w-0 px-3 py-2 bg-[#09090B] border border-white/[0.12] rounded-lg text-[11px] font-mono text-white/90 focus:outline-none focus:border-[#F5C518]"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleCopyAddonUrl}
+                      className="h-9 px-3 rounded-lg bg-white/[0.07] hover:bg-white/[0.14] border border-white/[0.14] text-white text-xs font-bold inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                    >
+                      {copiedAddonUrl ? (
+                        <>
+                          <Check className="w-3.5 h-3.5 text-[#F5C518]" />
+                          <span className="text-[#F5C518]">Copied</span>
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="w-3.5 h-3.5" />
+                          <span>Copy URL</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                    <a
+                      href={stremioInstallHref}
+                      className="h-9 px-4 rounded-lg bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>One-Click Install in Stremio</span>
+                    </a>
+                  </div>
+                </div>
+
+                {/* One-Click Stremio Account Progress Pull */}
+                <form
+                  onSubmit={handleStremioAccountSync}
+                  className="pt-3 border-t border-white/[0.08] space-y-3"
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                      <KeyRound className="w-3.5 h-3.5 text-[#F5C518]" />
+                      <span>Pull Stremio Library &amp; Progress Now</span>
+                    </span>
+
+                    <div className="flex items-center gap-1 bg-white/[0.04] p-0.5 rounded-lg border border-white/[0.08]">
+                      <button
+                        type="button"
+                        onClick={() => setStremioMode('authKey')}
+                        className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                          stremioMode === 'authKey'
+                            ? 'bg-[#F5C518] text-black'
+                            : 'text-[#9BA1A6] hover:text-white'
+                        }`}
+                      >
+                        AuthKey
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setStremioMode('credentials')}
+                        className={`px-2 py-1 rounded text-[10px] font-bold uppercase tracking-wider transition-colors ${
+                          stremioMode === 'credentials'
+                            ? 'bg-[#F5C518] text-black'
+                            : 'text-[#9BA1A6] hover:text-white'
+                        }`}
+                      >
+                        Email / Pass
+                      </button>
+                    </div>
+                  </div>
+
+                  {stremioMode === 'authKey' ? (
+                    <input
+                      type="text"
+                      value={stremioAuthKey}
+                      onChange={(e) => setStremioAuthKey(e.target.value)}
+                      placeholder="Paste your Stremio AuthKey"
+                      className="w-full px-3 py-2 bg-[#09090B] border border-white/[0.12] rounded-lg text-xs text-white placeholder:text-[#9BA1A6] focus:outline-none focus:border-[#F5C518]"
+                    />
+                  ) : (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <input
+                        type="email"
+                        value={stremioEmail}
+                        onChange={(e) => setStremioEmail(e.target.value)}
+                        placeholder="Stremio email"
+                        autoComplete="off"
+                        className="w-full px-3 py-2 bg-[#09090B] border border-white/[0.12] rounded-lg text-xs text-white placeholder:text-[#9BA1A6] focus:outline-none focus:border-[#F5C518]"
+                      />
+                      <input
+                        type="password"
+                        value={stremioPassword}
+                        onChange={(e) => setStremioPassword(e.target.value)}
+                        placeholder="Stremio password (never saved)"
+                        autoComplete="off"
+                        className="w-full px-3 py-2 bg-[#09090B] border border-white/[0.12] rounded-lg text-xs text-white placeholder:text-[#9BA1A6] focus:outline-none focus:border-[#F5C518]"
+                      />
+                    </div>
+                  )}
+
+                  <button
+                    type="submit"
+                    disabled={isSyncingStremio}
+                    className="h-9 px-4 bg-white/[0.08] hover:bg-[#F5C518] hover:text-black border border-white/[0.15] text-white font-black text-xs uppercase tracking-wider inline-flex items-center gap-2 transition-colors rounded-lg disabled:opacity-60"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isSyncingStremio ? 'animate-spin' : ''}`} />
+                    <span>
+                      {isSyncingStremio ? 'Syncing Stremio Progress...' : 'Sync Stremio Account Progress'}
+                    </span>
+                  </button>
+                </form>
+              </div>
+
               {/* Trakt.tv */}
               <div className="p-4 bg-black border border-white/[0.1] rounded-xl space-y-2.5">
                 <span className="font-bold text-sm text-white block">

@@ -42,6 +42,18 @@ export interface SeasonSummary {
   posterUrl?: string;
 }
 
+export interface PosterVariant {
+  id: string;
+  filePath: string;
+  previewUrl: string;
+  posterUrl: string;
+  voteAverage: number;
+  voteCount: number;
+  width?: number;
+  height?: number;
+  language?: string | null;
+}
+
 export interface MediaItem {
   id: string;
   tmdbId: number;
@@ -72,6 +84,7 @@ export interface MediaItem {
   episodesCount?: number;
   episodes?: Episode[];
   seasons?: SeasonSummary[];
+  alternatePosters?: PosterVariant[];
   dataSource?: 'tmdb' | 'demo';
   hydrated?: boolean;
 }
@@ -126,6 +139,28 @@ export interface WatchHistoryEntry {
   isSeasonReview?: boolean;
 }
 
+export interface ContinueWatchingItem {
+  id: string; // mediaKey (e.g. tt11280740 or tt11280740_s1e3)
+  userId?: string;
+  mediaId: string;
+  imdbId?: string;
+  tmdbId?: number;
+  title: string;
+  mediaType: MediaType;
+  posterUrl: string;
+  backdropUrl?: string;
+  releaseYear: number;
+  seasonNumber?: number;
+  episodeNumber?: number;
+  episodeTitle?: string;
+  progressPercent: number; // 0-100
+  elapsedMinutes: number;
+  totalMinutes: number;
+  remainingMinutes: number;
+  source?: HistorySource;
+  updatedAt: string;
+}
+
 export interface CustomList {
   id: string;
   userId?: string;
@@ -167,6 +202,7 @@ export interface UserProfile {
     to: string;
   };
   favoriteFourIds: string[]; // 4 media IDs
+  customPosters?: Record<string, string>;
   customLists?: CustomList[];
   stats: {
     totalFilms: number;
