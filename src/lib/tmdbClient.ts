@@ -1,17 +1,168 @@
 import {
   TMDB_CONFIG,
   getTmdbApiKey,
+  getOmdbApiKey,
   isTmdbClientConfigured,
   buildAvatarFallback,
   buildTmdbProfileUrl,
   buildTmdbStillUrl,
   buildTmdbPosterUrl,
+  buildTmdbProviderLogoUrl,
 } from './tmdbConfig';
 import { getCached, setCached } from './mediaCache';
-import { ActorProfile, Episode, MediaItem, MediaType, PosterVariant } from '../types';
+import {
+  ActorProfile,
+  Episode,
+  MediaItem,
+  MediaType,
+  PosterVariant,
+  WatchProvider,
+  WatchProvidersData,
+} from '../types';
+
+import { isUnreleased as isUnreleasedCheck } from './mediaStatus';
 
 const TMDB_BASE = TMDB_CONFIG.apiBaseUrl;
 const TMDB_IMG = TMDB_CONFIG.imageBaseUrl;
+
+const TMDB_GENRE_MAP: Record<number, string> = {
+  28: 'Action',
+  12: 'Adventure',
+  16: 'Animation',
+  35: 'Comedy',
+  80: 'Crime',
+  99: 'Documentary',
+  18: 'Drama',
+  10751: 'Family',
+  14: 'Fantasy',
+  36: 'History',
+  27: 'Horror',
+  10402: 'Music',
+  9648: 'Mystery',
+  10749: 'Romance',
+  878: 'Sci-Fi',
+  10770: 'TV Movie',
+  53: 'Thriller',
+  10752: 'War',
+  37: 'Western',
+  10759: 'Action & Adventure',
+  10762: 'Kids',
+  10765: 'Sci-Fi & Fantasy',
+  10768: 'War & Politics',
+};
+
+function mapTmdbGenreIds(genreIds: unknown, mediaType: MediaType): string[] {
+  if (Array.isArray(genreIds) && genreIds.length > 0) {
+    const names = genreIds
+      .map((id) => TMDB_GENRE_MAP[Number(id)])
+      .filter((name): name is string => Boolean(name));
+    if (names.length > 0) return names;
+  }
+  return [mediaType === 'movie' ? 'Cinema' : 'Series'];
+}
+
+export interface OmdbRatingsResult {
+  imdbRating?: number;
+  imdbVotes?: string;
+  rottenTomatoes?: number;
+  metacritic?: number;
+}
+
+export async function fetchOmdbRatingsClient(imdbId?: string): Promise<OmdbRatingsResult | null> {
+  const cleanImdb = (imdbId || '').trim();
+  const omdbKey = getOmdbApiKey();
+  if (!cleanImdb || !cleanImdb.startsWith('tt') || !omdbKey) return null;
+
+  const cacheKey = `omdb_ratings_v1_${cleanImdb}`;
+  const cached = getCached<OmdbRatingsResult>(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const res = await fetch(
+      `https://www.omdbapi.com/?i=${encodeURIComponent(cleanImdb)}&apikey=${encodeURIComponent(omdbKey)}`,
+      { signal: AbortSignal.timeout(4000) }
+    );
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || data.Response === 'False') return null;
+
+    const parsedImdb =
+      data.imdbRating && data.imdbRating !== 'N/A' ? parseFloat(data.imdbRating) : undefined;
+    const imdbRating =
+      parsedImdb !== undefined && Number.isFinite(parsedImdb) && parsedImdb > 0
+        ? Math.round(parsedImdb * 10) / 10
+        : undefined;
+
+    const rtEntry = Array.isArray(data.Ratings)
+      ? data.Ratings.find((r: any) => r?.Source === 'Rotten Tomatoes')
+      : null;
+    const rtParsed = rtEntry?.Value ? parseInt(String(rtEntry.Value).replace('%', ''), 10) : undefined;
+    const rottenTomatoes =
+      rtParsed !== undefined && Number.isFinite(rtParsed) && rtParsed > 0 ? rtParsed : undefined;
+
+    const metaParsed =
+      data.Metascore && data.Metascore !== 'N/A' ? parseInt(String(data.Metascore), 10) : undefined;
+    const metacritic =
+      metaParsed !== undefined && Number.isFinite(metaParsed) && metaParsed > 0
+        ? metaParsed
+        : undefined;
+
+    const result: OmdbRatingsResult = {
+      imdbRating,
+      imdbVotes: data.imdbVotes && data.imdbVotes !== 'N/A' ? String(data.imdbVotes) : undefined,
+      rottenTomatoes,
+      metacritic,
+    };
+    setCached(cacheKey, result, 1000 * 60 * 60 * 24);
+    return result;
+  } catch {
+    return null;
+  }
+}
+
+function normalizeWatchProviders(rawProviders: any): WatchProvidersData | undefined {
+  const results = rawProviders?.results;
+  if (!results || typeof results !== 'object') return undefined;
+  const regionEntry =
+    results.US ||
+    results.CA ||
+    results.GB ||
+    Object.values(results).find(
+      (r: any) => r && (r.flatrate?.length || r.rent?.length || r.buy?.length)
+    );
+  if (!regionEntry || typeof regionEntry !== 'object') return undefined;
+
+  const regionKey = results.US ? 'US' : results.CA ? 'CA' : results.GB ? 'GB' : undefined;
+  const mapList = (arr: any): WatchProvider[] => {
+    if (!Array.isArray(arr)) return [];
+    const seen = new Set<number>();
+    const out: WatchProvider[] = [];
+    for (const p of arr) {
+      const pid = Number(p?.provider_id);
+      if (!pid || seen.has(pid)) continue;
+      seen.add(pid);
+      out.push({
+        providerId: pid,
+        providerName: String(p.provider_name || 'Provider'),
+        logoUrl: buildTmdbProviderLogoUrl(p.logo_path),
+      });
+    }
+    return out;
+  };
+
+  const flatrate = mapList((regionEntry as any).flatrate);
+  const rent = mapList((regionEntry as any).rent);
+  const buy = mapList((regionEntry as any).buy);
+  if (flatrate.length === 0 && rent.length === 0 && buy.length === 0) return undefined;
+
+  return {
+    link: typeof (regionEntry as any).link === 'string' ? (regionEntry as any).link : undefined,
+    region: regionKey,
+    flatrate,
+    rent,
+    buy,
+  };
+}
 
 export interface ClientSearchPerson {
   type: 'person';
@@ -171,29 +322,33 @@ export async function fetchDiscoverCatalogClient(): Promise<ClientDiscoverResult
       ]);
 
       const formatTmdbDiscover = (m: any, mediaType: MediaType): MediaItem => {
-        const score = m.vote_average ? Math.round(m.vote_average * 10) / 10 : 8.1;
-        const rtScore = Math.min(99, Math.max(65, Math.round(score * 10.2 - 2)));
-        const dateStr = m.release_date || m.first_air_date || '2024';
+        const releaseDate = m.release_date || m.first_air_date || undefined;
+        const releaseYear = releaseDate ? parseInt(releaseDate.substring(0, 4), 10) || 2024 : 2024;
+        const voteCount = Number(m.vote_count) || 0;
+        const unreleased = isUnreleasedCheck({ releaseDate, releaseYear, voteCount });
+        const score =
+          !unreleased && voteCount > 0 && typeof m.vote_average === 'number' && m.vote_average > 0
+            ? Math.round(m.vote_average * 10) / 10
+            : 0;
         return {
           id: `tmdb_${mediaType}_${m.id}`,
           tmdbId: m.id,
           title: m.title || m.name,
           mediaType,
-          releaseYear: parseInt(dateStr.substring(0, 4), 10) || 2024,
-          releaseDate: m.release_date || m.first_air_date || undefined,
+          releaseYear,
+          releaseDate,
           runtimeMinutes: mediaType === 'movie' ? 125 : 50,
-          overview: m.overview || 'Critically acclaimed title.',
+          overview: m.overview || 'Synopsis coming soon.',
           posterUrl: buildTmdbPosterUrl(m.poster_path, 'w342'),
           backdropUrl: m.backdrop_path ? `${TMDB_IMG}/w780${m.backdrop_path}` : '',
           rating: score,
-          imdbRating: score,
-          voteCount: m.vote_count || 1200,
-          genres: [mediaType === 'movie' ? 'Cinema' : 'Series'],
+          imdbRating: score > 0 ? score : undefined,
+          voteCount,
+          genres: mapTmdbGenreIds(m.genre_ids, mediaType),
           director: '',
           trailerYoutubeId: '',
-          streamingPlatforms: ['Netflix', 'Max', 'Apple TV+'],
+          streamingPlatforms: [],
           cast: [],
-          rottenTomatoes: rtScore,
           dataSource: 'tmdb',
         };
       };
@@ -232,37 +387,38 @@ export async function fetchDiscoverCatalogClient(): Promise<ClientDiscoverResult
     ]);
 
     const formatCinemeta = (m: any, mediaType: MediaType): MediaItem => {
-      const imdbScore = m.imdbRating ? parseFloat(m.imdbRating) : 8.2;
-      const rtScore = Math.min(99, Math.max(68, Math.round(imdbScore * 10.2 - 2)));
+      const parsedScore = m.imdbRating ? parseFloat(m.imdbRating) : 0;
+      const imdbScore = Number.isFinite(parsedScore) && parsedScore > 0 ? parsedScore : 0;
       const idKey = m.imdb_id || m.id;
+      const releaseYear = m.releaseInfo ? parseInt(m.releaseInfo.substring(0, 4), 10) || 2024 : 2024;
+      const unreleased = isUnreleasedCheck({ releaseYear, voteCount: imdbScore > 0 ? 100 : 0 });
       return {
         id: idKey,
         tmdbId: 0,
         imdbId: idKey,
         title: m.name,
         mediaType,
-        releaseYear: m.releaseInfo ? parseInt(m.releaseInfo.substring(0, 4), 10) : 2024,
+        releaseYear,
         runtimeMinutes: m.runtime ? parseInt(m.runtime.replace(/\D/g, ''), 10) || 120 : 120,
         overview: m.description || 'Critically acclaimed title available to stream.',
         posterUrl: m.poster || `https://images.metahub.space/poster/medium/${idKey}/img`,
         backdropUrl: m.background || `https://images.metahub.space/background/medium/${idKey}/img`,
         logoUrl: `https://images.metahub.space/logo/medium/${idKey}/img`,
-        rating: imdbScore,
-        imdbRating: imdbScore,
-        voteCount: 1800,
+        rating: unreleased ? 0 : imdbScore,
+        imdbRating: !unreleased && imdbScore > 0 ? imdbScore : undefined,
+        voteCount: !unreleased && imdbScore > 0 ? 1800 : 0,
         genres: m.genres && m.genres.length > 0 ? m.genres : [mediaType === 'movie' ? 'Cinema' : 'Series'],
         director: Array.isArray(m.director)
           ? m.director.join(', ')
           : m.director || (Array.isArray(m.writer) ? m.writer.slice(0, 2).join(', ') : m.writer) || '',
         trailerYoutubeId: '',
-        streamingPlatforms: ['Netflix', 'Max', 'Apple TV+'],
+        streamingPlatforms: [],
         cast: (m.cast || []).slice(0, 16).map((actorName: string) => ({
           id: actorName.toLowerCase().replace(/[^a-z0-9]+/g, '-'),
           name: actorName,
           character: 'Cast',
           photoUrl: buildAvatarFallback(actorName),
         })),
-        rottenTomatoes: rtScore,
         dataSource: 'demo',
       };
     };
@@ -324,20 +480,25 @@ export async function searchMultiClient(rawQuery: string): Promise<ClientSearchR
 
           if (item.media_type !== 'movie' && item.media_type !== 'tv') continue;
           const mediaType: MediaType = item.media_type === 'tv' ? 'tv' : 'movie';
-          const score = item.vote_average ? Math.round(item.vote_average * 10) / 10 : 7.8;
-          const rtScore = Math.min(99, Math.max(62, Math.round(score * 10.2 - 2)));
           const dateStr = item.release_date || item.first_air_date || '';
-          const parsedYear = dateStr ? parseInt(dateStr.substring(0, 4), 10) : 2024;
+          const parsedYear = dateStr ? parseInt(dateStr.substring(0, 4), 10) : new Date().getFullYear();
+          const releaseYear = Number.isFinite(parsedYear) ? parsedYear : new Date().getFullYear();
+          const voteCount = item.vote_count || 0;
+          const unreleased = isUnreleasedCheck({ releaseDate: dateStr || undefined, releaseYear, voteCount });
+          const score =
+            !unreleased && voteCount > 0 && typeof item.vote_average === 'number' && item.vote_average > 0
+              ? Math.round(item.vote_average * 10) / 10
+              : 0;
 
           const mapped: MediaItem = {
             id: `tmdb_${mediaType}_${item.id}`,
             tmdbId: item.id,
             title: item.title || item.name,
             mediaType,
-            releaseYear: Number.isFinite(parsedYear) ? parsedYear : 2024,
+            releaseYear,
             releaseDate: dateStr || undefined,
             runtimeMinutes: mediaType === 'tv' ? 45 : 120,
-            genres: [mediaType === 'movie' ? 'Cinema' : 'Series'],
+            genres: mapTmdbGenreIds(item.genre_ids, mediaType),
             director: '',
             overview: item.overview || 'Synopsis from TMDB archive.',
             posterUrl: item.poster_path
@@ -345,11 +506,10 @@ export async function searchMultiClient(rawQuery: string): Promise<ClientSearchR
               : buildAvatarFallback(item.title || item.name || 'Title', 342),
             backdropUrl: item.backdrop_path ? `${TMDB_IMG}/w780${item.backdrop_path}` : '',
             rating: score,
-            imdbRating: score,
-            rottenTomatoes: rtScore,
-            voteCount: item.vote_count || 0,
+            imdbRating: score > 0 ? score : undefined,
+            voteCount,
             trailerYoutubeId: '',
-            streamingPlatforms: ['Netflix', 'Max', 'Apple TV+'],
+            streamingPlatforms: [],
             cast: [],
             dataSource: 'tmdb',
           };
@@ -398,15 +558,18 @@ export async function searchMultiClient(rawQuery: string): Promise<ClientSearchR
   ]);
 
   const mapCinemetaSearch = (m: any, mediaType: MediaType): MediaItem => {
-    const score = m.imdbRating ? parseFloat(m.imdbRating) : 8.0;
+    const parsedScore = m.imdbRating ? parseFloat(m.imdbRating) : 0;
+    const score = Number.isFinite(parsedScore) && parsedScore > 0 ? parsedScore : 0;
     const idKey = m.imdb_id || m.id;
+    const releaseYear = m.releaseInfo ? parseInt(m.releaseInfo.substring(0, 4), 10) || 2024 : 2024;
+    const unreleased = isUnreleasedCheck({ releaseYear, voteCount: score > 0 ? 100 : 0 });
     return {
       id: idKey,
       tmdbId: 0,
       imdbId: idKey,
       title: m.name,
       mediaType,
-      releaseYear: m.releaseInfo ? parseInt(m.releaseInfo.substring(0, 4), 10) : 2024,
+      releaseYear,
       runtimeMinutes: mediaType === 'tv' ? 45 : 120,
       genres: m.genres || [mediaType === 'movie' ? 'Cinema' : 'Series'],
       director: '',
@@ -414,12 +577,11 @@ export async function searchMultiClient(rawQuery: string): Promise<ClientSearchR
       posterUrl: m.poster || `https://images.metahub.space/poster/small/${m.id}/img`,
       backdropUrl: m.background || `https://images.metahub.space/background/medium/${m.id}/img`,
       logoUrl: `https://images.metahub.space/logo/medium/${m.id}/img`,
-      rating: score,
-      imdbRating: score,
-      rottenTomatoes: Math.min(99, Math.max(68, Math.round(score * 10.2 - 2))),
-      voteCount: 1500,
+      rating: unreleased ? 0 : score,
+      imdbRating: !unreleased && score > 0 ? score : undefined,
+      voteCount: !unreleased && score > 0 ? 1500 : 0,
       trailerYoutubeId: '',
-      streamingPlatforms: ['Netflix', 'Max', 'Prime Video'],
+      streamingPlatforms: [],
       cast: [],
       dataSource: 'demo',
     };
@@ -590,14 +752,13 @@ export async function fetchMediaDetailsClient(
     try {
       const append =
         type === 'tv'
-          ? 'aggregate_credits,credits,videos,external_ids,images'
-          : 'credits,videos,external_ids,images';
+          ? 'aggregate_credits,credits,videos,external_ids,images,watch/providers'
+          : 'credits,videos,external_ids,images,watch/providers';
       const url = `${TMDB_BASE}/${type}/${resolvedTmdbId}?api_key=${apiKey}&append_to_response=${append}&include_image_language=en,null`;
       const response = await fetch(url);
       if (response.ok) {
         const data = await response.json();
         const returnedImdbId: string | undefined = data.external_ids?.imdb_id || data.imdb_id;
-        // Strict identity guard: if caller supplied an IMDb ID and TMDB's record doesn't match it, do not return wrong show
         if (
           explicitImdbId &&
           explicitImdbId.startsWith('tt') &&
@@ -658,8 +819,25 @@ export async function fetchMediaDetailsClient(
           data.external_ids?.imdb_id ||
           data.imdb_id ||
           (id.startsWith('tt') ? id : undefined);
-        const tmdbScore = data.vote_average ? Math.round(data.vote_average * 10) / 10 : 8.1;
-        const rtScore = Math.min(99, Math.max(66, Math.round(tmdbScore * 10.2 - 1)));
+        const releaseDate = data.release_date || data.first_air_date || undefined;
+        const releaseYear = releaseDate
+          ? parseInt(releaseDate.substring(0, 4), 10) || new Date().getFullYear()
+          : new Date().getFullYear();
+        const voteCount = Number(data.vote_count) || 0;
+        const unreleased = isUnreleasedCheck({
+          status: data.status,
+          releaseDate,
+          releaseYear,
+          voteCount,
+        });
+
+        const tmdbScore =
+          !unreleased && voteCount > 0 && typeof data.vote_average === 'number' && data.vote_average > 0
+            ? Math.round(data.vote_average * 10) / 10
+            : 0;
+
+        const omdbRatings = !unreleased && imdbId ? await fetchOmdbRatingsClient(imdbId) : null;
+        const watchProviders = normalizeWatchProviders(data['watch/providers']);
 
         const logos = Array.isArray(data.images?.logos) ? data.images.logos : [];
         const preferredLogo =
@@ -674,18 +852,18 @@ export async function fetchMediaDetailsClient(
           setCached(`posters_${type}_${resolvedTmdbId}`, alternatePosters, 1000 * 60 * 60);
         }
 
+        const finalImdb = !unreleased
+          ? omdbRatings?.imdbRating || (tmdbScore > 0 ? tmdbScore : undefined)
+          : undefined;
+
         const payload: MediaItem = {
           id: id.startsWith('tt') ? id : id.startsWith('tmdb_') ? id : `tmdb_${type}_${data.id}`,
           tmdbId: data.id,
           imdbId,
           title: data.title || data.name,
           mediaType: type,
-          releaseYear: data.release_date
-            ? parseInt(data.release_date.substring(0, 4), 10)
-            : data.first_air_date
-            ? parseInt(data.first_air_date.substring(0, 4), 10)
-            : 2024,
-          releaseDate: data.release_date || data.first_air_date || undefined,
+          releaseYear,
+          releaseDate,
           runtimeMinutes:
             data.runtime || data.episode_run_time?.[0] || (type === 'tv' ? 50 : 120),
           genres: (data.genres || []).map((g: any) => g.name),
@@ -704,17 +882,21 @@ export async function fetchMediaDetailsClient(
             tmdbLogoUrl ||
             (imdbId ? `https://images.metahub.space/logo/medium/${imdbId}/img` : undefined),
           rating: tmdbScore,
-          imdbRating: tmdbScore,
-          rottenTomatoes: rtScore,
-          voteCount: data.vote_count || 1000,
+          imdbRating: finalImdb,
+          imdbVotes: omdbRatings?.imdbVotes,
+          rottenTomatoes: !unreleased ? omdbRatings?.rottenTomatoes : undefined,
+          metacritic: !unreleased ? omdbRatings?.metacritic : undefined,
+          voteCount,
           trailerYoutubeId: trailer,
-          streamingPlatforms: ['Max', 'Apple TV+', 'Prime Video', 'Netflix'],
+          streamingPlatforms: watchProviders?.flatrate.map((p) => p.providerName) || [],
+          watchProviders,
           cast,
           episodes,
           seasons,
           seasonsCount: data.number_of_seasons,
           episodesCount: data.number_of_episodes,
           alternatePosters,
+          status: data.status,
           dataSource: 'tmdb',
           hydrated: true,
         };
@@ -809,11 +991,18 @@ export async function fetchMediaDetailsClient(
       }
     }
 
-    const imdbScore = m.imdbRating ? parseFloat(m.imdbRating) : 8.3;
-    const rtScore = Math.min(99, Math.max(68, Math.round(imdbScore * 10.2 - 1)));
+    const parsedImdb = m.imdbRating ? parseFloat(m.imdbRating) : 0;
+    const imdbScore = Number.isFinite(parsedImdb) && parsedImdb > 0 ? parsedImdb : 0;
     const seasonNumbers = Array.from(
       new Set<number>(episodes.map((e) => e.season).filter((s) => s > 0))
     ).sort((a, b) => a - b);
+    const releaseDate =
+      typeof m.released === 'string' && /^\d{4}-\d{2}-\d{2}/.test(m.released)
+        ? m.released.substring(0, 10)
+        : undefined;
+    const releaseYear = m.year ? parseInt(String(m.year).substring(0, 4), 10) || 2024 : 2024;
+    const unreleased = isUnreleasedCheck({ releaseDate, releaseYear, voteCount: imdbScore > 0 ? 100 : 0 });
+    const omdbRatings = !unreleased && idKey.startsWith('tt') ? await fetchOmdbRatingsClient(idKey) : null;
 
     const details: MediaItem = {
       id: idKey,
@@ -821,11 +1010,8 @@ export async function fetchMediaDetailsClient(
       imdbId: idKey,
       title: m.name,
       mediaType: type,
-      releaseYear: m.year ? parseInt(String(m.year).substring(0, 4), 10) : 2024,
-      releaseDate:
-        typeof m.released === 'string' && /^\d{4}-\d{2}-\d{2}/.test(m.released)
-          ? m.released.substring(0, 10)
-          : undefined,
+      releaseYear,
+      releaseDate,
       runtimeMinutes: m.runtime ? parseInt(m.runtime.replace(/\D/g, ''), 10) || 110 : 110,
       genres: m.genres || ['Drama'],
       director:
@@ -840,13 +1026,14 @@ export async function fetchMediaDetailsClient(
       posterUrl: m.poster || `https://images.metahub.space/poster/medium/${idKey}/img`,
       backdropUrl: m.background || `https://images.metahub.space/background/medium/${idKey}/img`,
       logoUrl: `https://images.metahub.space/logo/medium/${idKey}/img`,
-      rating: imdbScore,
-      imdbRating: imdbScore,
-      imdbVotes: '150,000+',
-      rottenTomatoes: rtScore,
-      voteCount: 1800,
+      rating: unreleased ? 0 : omdbRatings?.imdbRating || imdbScore,
+      imdbRating: !unreleased ? omdbRatings?.imdbRating || (imdbScore > 0 ? imdbScore : undefined) : undefined,
+      imdbVotes: omdbRatings?.imdbVotes,
+      rottenTomatoes: !unreleased ? omdbRatings?.rottenTomatoes : undefined,
+      metacritic: !unreleased ? omdbRatings?.metacritic : undefined,
+      voteCount: !unreleased && imdbScore > 0 ? 1800 : 0,
       trailerYoutubeId: trailerId,
-      streamingPlatforms: ['Netflix', 'Max', 'Apple TV+'],
+      streamingPlatforms: [],
       cast,
       episodes,
       seasons: seasonNumbers.map((sNum) => ({
@@ -1011,11 +1198,14 @@ export async function lookupPersonClient(
                 posterUrl: c.poster_path
                   ? `${TMDB_IMG}/w342${c.poster_path}`
                   : buildAvatarFallback(title, 342),
-                year: year || 2024,
+                year: year || new Date().getFullYear(),
                 rating:
-                  typeof c.vote_average === 'number' && c.vote_average > 0
+                  !isUnreleasedCheck({ releaseDate: dateStr || undefined, releaseYear: year || undefined, voteCount: c.vote_count || 0 }) &&
+                  typeof c.vote_average === 'number' &&
+                  c.vote_average > 0 &&
+                  (c.vote_count || 0) > 0
                     ? Math.round(c.vote_average * 10) / 10
-                    : 7.5,
+                    : 0,
                 popularity: typeof c.popularity === 'number' ? c.popularity : 0,
                 voteCount: typeof c.vote_count === 'number' ? c.vote_count : 0,
                 castChars: [],
@@ -1214,9 +1404,9 @@ export async function lookupPersonClient(
                 posterUrl: imdbId
                   ? `https://images.metahub.space/poster/medium/${imdbId}/img`
                   : buildAvatarFallback(b.itemLabel.value, 342),
-                rating: 8.2,
+                rating: 0,
                 popularity: isDir ? 20 : 10,
-                voteCount: 500,
+                voteCount: 0,
               };
             });
         }
@@ -1240,6 +1430,197 @@ export async function lookupPersonClient(
     return result;
   } catch {
     return null;
+  }
+}
+
+export async function hydrateTraktImportItem(params: {
+  imdbId?: string;
+  tmdbId?: number;
+  type: MediaType;
+  title?: string;
+  year?: number;
+}): Promise<{
+  mediaId: string;
+  title: string;
+  posterUrl: string;
+  releaseYear: number;
+  mediaItem?: MediaItem;
+}> {
+  const cleanType: MediaType = params.type === 'tv' ? 'tv' : 'movie';
+  const fallbackId =
+    params.imdbId && params.imdbId.startsWith('tt')
+      ? params.imdbId
+      : params.tmdbId && params.tmdbId > 0
+      ? `tmdb_${cleanType}_${params.tmdbId}`
+      : (params.title || 'unknown').toLowerCase().replace(/[^a-z0-9]+/g, '_');
+
+  const apiKey = getTmdbApiKey();
+  const cacheKey = `trakt_hyd_${cleanType}_${params.imdbId || ''}_${params.tmdbId || ''}_${(params.title || '').toLowerCase()}`;
+  const cached = getCached<{
+    mediaId: string;
+    title: string;
+    posterUrl: string;
+    releaseYear: number;
+    mediaItem?: MediaItem;
+  }>(cacheKey);
+  if (cached) return cached;
+
+  if (apiKey) {
+    try {
+      let tmdbData: any = null;
+      const resolvedId = await resolveTmdbIdClient(
+        fallbackId,
+        cleanType,
+        params.tmdbId,
+        params.imdbId,
+        params.title
+      );
+      if (resolvedId) {
+        const res = await fetch(
+          `${TMDB_BASE}/${cleanType}/${resolvedId}?api_key=${apiKey}&append_to_response=external_ids`,
+          { signal: AbortSignal.timeout(4500) }
+        );
+        if (res.ok) tmdbData = await res.json();
+      }
+      if (tmdbData?.id) {
+        const imdbId = tmdbData.external_ids?.imdb_id || params.imdbId;
+        const releaseDate = tmdbData.release_date || tmdbData.first_air_date || undefined;
+        const releaseYear = releaseDate
+          ? parseInt(releaseDate.substring(0, 4), 10) || params.year || 2024
+          : params.year || 2024;
+        const canonicalId = imdbId || `tmdb_${cleanType}_${tmdbData.id}`;
+        const posterUrl = tmdbData.poster_path
+          ? `${TMDB_IMG}/w342${tmdbData.poster_path}`
+          : imdbId
+          ? `https://images.metahub.space/poster/medium/${imdbId}/img`
+          : '';
+        const backdropUrl = tmdbData.backdrop_path
+          ? `${TMDB_IMG}/w780${tmdbData.backdrop_path}`
+          : '';
+        const voteCount = Number(tmdbData.vote_count) || 0;
+        const unreleased = isUnreleasedCheck({
+          status: tmdbData.status,
+          releaseDate,
+          releaseYear,
+          voteCount,
+        });
+        const score =
+          !unreleased && voteCount > 0 && typeof tmdbData.vote_average === 'number'
+            ? Math.round(tmdbData.vote_average * 10) / 10
+            : 0;
+        const mediaItem: MediaItem = {
+          id: canonicalId,
+          tmdbId: tmdbData.id,
+          imdbId,
+          title: tmdbData.title || tmdbData.name || params.title || canonicalId,
+          mediaType: cleanType,
+          releaseYear,
+          releaseDate,
+          runtimeMinutes:
+            tmdbData.runtime || tmdbData.episode_run_time?.[0] || (cleanType === 'tv' ? 45 : 115),
+          genres: Array.isArray(tmdbData.genres)
+            ? tmdbData.genres.map((g: any) => g.name)
+            : [cleanType === 'tv' ? 'Series' : 'Cinema'],
+          director: '',
+          overview: tmdbData.overview || '',
+          posterUrl,
+          backdropUrl,
+          rating: score,
+          imdbRating: score > 0 ? score : undefined,
+          voteCount,
+          trailerYoutubeId: '',
+          streamingPlatforms: [],
+          cast: [],
+          status: tmdbData.status,
+          dataSource: 'tmdb',
+        };
+        const out = {
+          mediaId: canonicalId,
+          title: mediaItem.title,
+          posterUrl,
+          releaseYear,
+          mediaItem,
+        };
+        setCached(cacheKey, out, 1000 * 60 * 60 * 24);
+        return out;
+      }
+    } catch {
+      // fallback below
+    }
+  }
+
+  const metahubPoster =
+    params.imdbId && params.imdbId.startsWith('tt')
+      ? `https://images.metahub.space/poster/medium/${params.imdbId}/img`
+      : '';
+  const out = {
+    mediaId: fallbackId,
+    title: params.title || fallbackId,
+    posterUrl: metahubPoster,
+    releaseYear: params.year || 2024,
+  };
+  setCached(cacheKey, out, 1000 * 60 * 60);
+  return out;
+}
+
+export async function fetchTmdbRecommendationsClient(
+  tmdbId: number,
+  mediaType: MediaType
+): Promise<MediaItem[]> {
+  const apiKey = getTmdbApiKey();
+  if (!apiKey || !tmdbId) return [];
+  const cacheKey = `tmdb_recs_v2_${mediaType}_${tmdbId}`;
+  const cached = getCached<MediaItem[]>(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const res = await fetch(
+      `${TMDB_BASE}/${mediaType}/${tmdbId}/recommendations?api_key=${apiKey}`,
+      { signal: AbortSignal.timeout(4500) }
+    );
+    if (!res.ok) return [];
+    const data = await res.json();
+    const mapped: MediaItem[] = (data.results || [])
+      .slice(0, 14)
+      .map((m: any) => {
+        const releaseDate = m.release_date || m.first_air_date || undefined;
+        const releaseYear = releaseDate
+          ? parseInt(releaseDate.substring(0, 4), 10) || new Date().getFullYear()
+          : new Date().getFullYear();
+        const voteCount = Number(m.vote_count) || 0;
+        const unreleased = isUnreleasedCheck({ releaseDate, releaseYear, voteCount });
+        const score =
+          !unreleased && voteCount > 0 && typeof m.vote_average === 'number' && m.vote_average > 0
+            ? Math.round(m.vote_average * 10) / 10
+            : 0;
+        return {
+          id: `tmdb_${mediaType}_${m.id}`,
+          tmdbId: m.id,
+          title: m.title || m.name,
+          mediaType,
+          releaseYear,
+          releaseDate,
+          runtimeMinutes: mediaType === 'tv' ? 45 : 120,
+          genres: mapTmdbGenreIds(m.genre_ids, mediaType),
+          director: '',
+          overview: m.overview || '',
+          posterUrl: buildTmdbPosterUrl(m.poster_path, 'w342'),
+          backdropUrl: m.backdrop_path ? `${TMDB_IMG}/w780${m.backdrop_path}` : '',
+          rating: score,
+          imdbRating: score > 0 ? score : undefined,
+          voteCount,
+          trailerYoutubeId: '',
+          streamingPlatforms: [],
+          cast: [],
+          dataSource: 'tmdb',
+        } as MediaItem;
+      })
+      .filter((item: MediaItem) => Boolean(item.posterUrl));
+
+    setCached(cacheKey, mapped, 1000 * 60 * 30);
+    return mapped;
+  } catch {
+    return [];
   }
 }
 

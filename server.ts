@@ -2,7 +2,7 @@ import express, { Request, Response } from 'express';
 import dotenv from 'dotenv';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { handleStremioRequest } from './lib/stremioScrobbler';
+import { handleStremioRequest } from './api/stremio/index';
 
 dotenv.config();
 
@@ -273,8 +273,8 @@ app.get('/api/media/discover', async (req: Request, res: Response) => {
       ]);
 
       const formatTmdbDiscover = (m: any, type: 'movie' | 'tv') => {
-        const score = m.vote_average ? Math.round(m.vote_average * 10) / 10 : 8.1;
-        const rtScore = Math.min(99, Math.max(65, Math.round(score * 10.2 - 2)));
+        const voteCount = typeof m.vote_count === 'number' ? m.vote_count : 0;
+        const score = m.vote_average && voteCount > 0 ? Math.round(m.vote_average * 10) / 10 : 0;
         return {
           id: String(m.id),
           tmdbId: m.id,
@@ -289,13 +289,12 @@ app.get('/api/media/discover', async (req: Request, res: Response) => {
           posterUrl: m.poster_path ? `${TMDB_IMG}/w342${m.poster_path}` : '',
           backdropUrl: m.backdrop_path ? `${TMDB_IMG}/w780${m.backdrop_path}` : '',
           rating: score,
-          imdbRating: score,
-          voteCount: m.vote_count || 1200,
+          imdbRating: score > 0 ? score : undefined,
+          voteCount,
           genres: [type === 'movie' ? 'Cinema' : 'Series'],
           director: '',
           streamingPlatforms: ['Netflix', 'Max', 'Apple TV+'],
           cast: [],
-          rottenTomatoes: rtScore,
           dataSource: 'tmdb' as const,
         };
       };
@@ -322,8 +321,8 @@ app.get('/api/media/discover', async (req: Request, res: Response) => {
     ]);
 
     const formatItem = (m: any, type: 'movie' | 'tv') => {
-      const imdbScore = m.imdbRating ? parseFloat(m.imdbRating) : 8.2;
-      const rtScore = Math.min(99, Math.max(68, Math.round(imdbScore * 10.2 - 2)));
+      const parsedScore = m.imdbRating ? parseFloat(m.imdbRating) : 0;
+      const imdbScore = Number.isFinite(parsedScore) && parsedScore > 0 ? parsedScore : 0;
       const idKey = m.imdb_id || m.id;
       return {
         id: idKey,
@@ -338,8 +337,8 @@ app.get('/api/media/discover', async (req: Request, res: Response) => {
         backdropUrl: m.background || `https://images.metahub.space/background/medium/${idKey}/img`,
         logoUrl: `https://images.metahub.space/logo/medium/${idKey}/img`,
         rating: imdbScore,
-        imdbRating: imdbScore,
-        voteCount: 1800,
+        imdbRating: imdbScore > 0 ? imdbScore : undefined,
+        voteCount: imdbScore > 0 ? 1800 : 0,
         genres: m.genres && m.genres.length > 0 ? m.genres : [type === 'movie' ? 'Cinema' : 'Series'],
         director: Array.isArray(m.director)
           ? m.director.join(', ')
@@ -351,7 +350,6 @@ app.get('/api/media/discover', async (req: Request, res: Response) => {
           character: 'Cast',
           photoUrl: avatarFallback(actorName),
         })),
-        rottenTomatoes: rtScore,
         dataSource: 'demo' as const,
       };
     };
@@ -413,8 +411,8 @@ app.get('/api/media/search', async (req: Request, res: Response) => {
           };
         }
 
-        const score = item.vote_average ? Math.round(item.vote_average * 10) / 10 : 7.8;
-        const rtScore = Math.min(99, Math.max(62, Math.round(score * 10.2 - 2)));
+        const voteCount = typeof item.vote_count === 'number' ? item.vote_count : 0;
+        const score = item.vote_average && voteCount > 0 ? Math.round(item.vote_average * 10) / 10 : 0;
 
         return {
           type: isMovie ? 'movie' : isTv ? 'tv' : item.media_type,
@@ -431,9 +429,8 @@ app.get('/api/media/search', async (req: Request, res: Response) => {
           posterUrl: item.poster_path ? `${TMDB_IMG}/w342${item.poster_path}` : avatarFallback(item.title || item.name || 'Title'),
           backdropUrl: item.backdrop_path ? `${TMDB_IMG}/w780${item.backdrop_path}` : null,
           rating: score,
-          imdbRating: score,
-          rottenTomatoes: rtScore,
-          voteCount: item.vote_count || 0,
+          imdbRating: score > 0 ? score : undefined,
+          voteCount,
           popularity: typeof item.popularity === 'number' ? item.popularity : 0,
         };
       });
@@ -685,8 +682,8 @@ app.get('/api/media/details', async (req: Request, res: Response) => {
         }
 
         const imdbId = data.external_ids?.imdb_id || data.imdb_id || (id.startsWith('tt') ? id : undefined);
-        const tmdbScore = data.vote_average ? Math.round(data.vote_average * 10) / 10 : 8.1;
-        const rtScore = Math.min(99, Math.max(66, Math.round(tmdbScore * 10.2 - 1)));
+        const voteCount = typeof data.vote_count === 'number' ? data.vote_count : 0;
+        const tmdbScore = data.vote_average && voteCount > 0 ? Math.round(data.vote_average * 10) / 10 : 0;
         const logos = Array.isArray(data.images?.logos) ? data.images.logos : [];
         const preferredLogo =
           logos.find((l: any) => l.iso_639_1 === 'en' && l.file_path) ||
@@ -707,6 +704,7 @@ app.get('/api/media/details', async (req: Request, res: Response) => {
             ? parseInt(data.first_air_date.substring(0, 4), 10)
             : 2024,
           releaseDate: data.release_date || data.first_air_date || undefined,
+          status: data.status || undefined,
           runtimeMinutes: data.runtime || data.episode_run_time?.[0] || (mediaType === 'tv' ? 50 : 120),
           genres: (data.genres || []).map((g: any) => g.name),
           director:
@@ -723,9 +721,8 @@ app.get('/api/media/details', async (req: Request, res: Response) => {
             tmdbLogoUrl ||
             (imdbId ? `https://images.metahub.space/logo/medium/${imdbId}/img` : undefined),
           rating: tmdbScore,
-          imdbRating: tmdbScore,
-          rottenTomatoes: rtScore,
-          voteCount: data.vote_count || 1000,
+          imdbRating: tmdbScore > 0 ? tmdbScore : undefined,
+          voteCount,
           trailerYoutubeId: trailer,
           streamingPlatforms: ['Max', 'Apple TV+', 'Prime Video', 'Netflix'],
           cast,
@@ -828,8 +825,8 @@ app.get('/api/media/details', async (req: Request, res: Response) => {
       }
     }
 
-    const imdbScore = m.imdbRating ? parseFloat(m.imdbRating) : 8.3;
-    const rtScore = Math.min(99, Math.max(68, Math.round(imdbScore * 10.2 - 1)));
+    const parsedImdb = m.imdbRating ? parseFloat(m.imdbRating) : 0;
+    const imdbScore = Number.isFinite(parsedImdb) && parsedImdb > 0 ? parsedImdb : 0;
 
     const seasonNumbers = Array.from(
       new Set<number>(episodes.map((e: any) => e.season).filter((s: number) => s > 0))
@@ -867,9 +864,8 @@ app.get('/api/media/details', async (req: Request, res: Response) => {
       backdropUrl: m.background || `https://images.metahub.space/background/medium/${idKey}/img`,
       logoUrl: `https://images.metahub.space/logo/medium/${idKey}/img`,
       rating: imdbScore,
-      imdbRating: imdbScore,
-      imdbVotes: '150,000+',
-      rottenTomatoes: rtScore,
+      imdbRating: imdbScore > 0 ? imdbScore : undefined,
+      imdbVotes: imdbScore > 0 ? '150,000+' : undefined,
       trailerYoutubeId: trailerId,
       streamingPlatforms: ['Netflix', 'Max', 'Apple TV+', 'Prime Video'].slice(0, 3),
       cast,

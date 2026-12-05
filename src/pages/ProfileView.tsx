@@ -21,6 +21,8 @@ import {
   UserX,
   Clock as ClockIcon,
   LogIn,
+  ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ImdbBadge } from '../components/RatingBadges';
@@ -46,12 +48,17 @@ export const ProfileView: React.FC = () => {
     acceptedFriends,
     incomingFriendRequests,
     outgoingFriendRequests,
-    communityMembers,
     searchCommunityMembers,
     getFriendshipWithUser,
     sendFriendRequest,
     respondToFriendRequest,
     removeFriend,
+    openUserProfile,
+    deleteWatchEntry,
+    isAdmin,
+    appConfig,
+    setAdminModalOpen,
+    setWrappedModalOpen,
   } = useApp();
 
   const [activeSubTab, setActiveSubTab] = useState<'overview' | 'lists' | 'diary' | 'friends'>('overview');
@@ -85,10 +92,16 @@ export const ProfileView: React.FC = () => {
 
   useEffect(() => {
     if (activeSubTab !== 'friends' || !firebaseUser) return;
+    const trimmed = friendSearchQuery.trim();
+    if (trimmed.length < 2) {
+      setFriendSearchResults([]);
+      setIsSearchingFriends(false);
+      return;
+    }
     let cancelled = false;
     setIsSearchingFriends(true);
     const t = setTimeout(() => {
-      searchCommunityMembers(friendSearchQuery)
+      searchCommunityMembers(trimmed)
         .then((res) => {
           if (!cancelled) setFriendSearchResults(res);
         })
@@ -235,6 +248,26 @@ export const ProfileView: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center justify-center gap-2.5 shrink-0">
+            {(appConfig.wrapped2026Enabled || isAdmin) && (
+              <button
+                onClick={() => setWrappedModalOpen(true)}
+                className="py-2.5 px-4 bg-[#F5C518]/15 hover:bg-[#F5C518] text-[#F5C518] hover:text-black border border-[#F5C518]/40 font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all active:scale-95"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>2026 Wrapped</span>
+              </button>
+            )}
+
+            {isAdmin && (
+              <button
+                onClick={() => setAdminModalOpen(true)}
+                className="py-2.5 px-4 bg-black hover:bg-[#F5C518] text-[#F5C518] hover:text-black border border-[#F5C518] font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all active:scale-95"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Admin Panel</span>
+              </button>
+            )}
+
             <button
               onClick={() => setShowcaseModalOpen(true)}
               className="py-2.5 px-4 bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-transform active:scale-95 shadow-lg shadow-amber-500/10"
@@ -714,14 +747,24 @@ export const ProfileView: React.FC = () => {
                     {incomingFriendRequests.map((req) => (
                       <div
                         key={req.id}
-                        className="p-4 bg-[#0a0a0c] border border-[#F5C518]/35 rounded-xl flex items-center justify-between gap-3"
+                        onClick={() =>
+                          openUserProfile(req.requesterId, {
+                            uid: req.requesterId,
+                            displayName: req.requesterName,
+                            handle: req.requesterHandle,
+                            photoURL: req.requesterAvatar,
+                            bio: '',
+                            favoriteIds: [],
+                          })
+                        }
+                        className="p-4 bg-[#0a0a0c] border border-[#F5C518]/35 hover:border-[#F5C518] rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-colors"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <img
                             src={req.requesterAvatar}
                             alt={req.requesterName}
                             referrerPolicy="no-referrer"
-                            className="w-11 h-11 rounded-full object-cover border border-white/15 shrink-0"
+                            className="w-11 h-11 rounded-full object-cover object-[50%_18%] border border-white/15 shrink-0"
                           />
                           <div className="min-w-0">
                             <span className="text-sm font-bold text-white block truncate">
@@ -736,7 +779,10 @@ export const ProfileView: React.FC = () => {
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => respondToFriendRequest(req.id, 'accepted')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              respondToFriendRequest(req.id, 'accepted');
+                            }}
                             className="h-9 px-3 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-[11px] font-black uppercase tracking-wider flex items-center gap-1 transition-all"
                           >
                             <Check className="w-3.5 h-3.5 stroke-[3]" />
@@ -744,7 +790,10 @@ export const ProfileView: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            onClick={() => respondToFriendRequest(req.id, 'declined')}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              respondToFriendRequest(req.id, 'declined');
+                            }}
                             className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-rose-950/60 border border-white/[0.12] hover:border-rose-500/40 text-[#9BA1A6] hover:text-rose-200 flex items-center justify-center transition-colors"
                             aria-label="Decline request"
                           >
@@ -757,7 +806,7 @@ export const ProfileView: React.FC = () => {
                 </div>
               )}
 
-              {/* Search Members */}
+              {/* Search Members (Privacy-locked: requires >= 2 characters) */}
               <div className="space-y-3">
                 <div className="relative">
                   <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9BA1A6]" />
@@ -765,31 +814,40 @@ export const ProfileView: React.FC = () => {
                     type="text"
                     value={friendSearchQuery}
                     onChange={(e) => setFriendSearchQuery(e.target.value)}
-                    placeholder="Find CinePulse members by @username or display name..."
+                    placeholder="Find CinePulse members by @username or display name (min 2 chars)..."
                     className="w-full pl-10 pr-4 py-2.5 bg-black border border-white/[0.15] rounded-xl text-sm text-white placeholder:text-[#9BA1A6] focus:outline-none focus:border-[#F5C518]"
                   />
                 </div>
 
-                {isSearchingFriends && friendSearchResults.length === 0 ? (
+                {friendSearchQuery.trim().length > 0 && friendSearchQuery.trim().length < 2 ? (
+                  <p className="text-xs text-[#9BA1A6] py-1">
+                    Type at least 2 characters to search CinePulse members.
+                  </p>
+                ) : isSearchingFriends && friendSearchResults.length === 0 ? (
                   <p className="text-xs text-[#9BA1A6] py-2">Searching community members...</p>
-                ) : (friendSearchQuery ? friendSearchResults : communityMembers).length > 0 && (
+                ) : friendSearchQuery.trim().length >= 2 && friendSearchResults.length === 0 ? (
+                  <p className="text-xs text-[#9BA1A6] py-1">
+                    No members found matching &ldquo;{friendSearchQuery.trim()}&rdquo;.
+                  </p>
+                ) : friendSearchQuery.trim().length >= 2 && friendSearchResults.length > 0 && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {(friendSearchQuery ? friendSearchResults : communityMembers).map((member) => {
+                    {friendSearchResults.map((member) => {
                       const fs = getFriendshipWithUser(member.uid);
                       return (
                         <div
                           key={member.uid}
-                          className="p-3.5 bg-[#0a0a0c] border border-white/[0.08] rounded-xl flex items-center justify-between gap-3"
+                          onClick={() => openUserProfile(member.uid, member)}
+                          className="p-3.5 bg-[#0a0a0c] border border-white/[0.08] hover:border-[#F5C518]/60 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-colors"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <img
                               src={member.photoURL}
                               alt={member.displayName}
                               referrerPolicy="no-referrer"
-                              className="w-10 h-10 rounded-full object-cover border border-white/15 shrink-0"
+                              className="w-10 h-10 rounded-full object-cover object-[50%_18%] border border-white/15 shrink-0"
                             />
                             <div className="min-w-0">
-                              <span className="text-xs sm:text-sm font-bold text-white block truncate">
+                              <span className="text-xs sm:text-sm font-bold text-white block truncate hover:text-[#F5C518]">
                                 {member.displayName}
                               </span>
                               <span className="text-[11px] font-mono text-[#F5C518] block truncate">
@@ -806,7 +864,10 @@ export const ProfileView: React.FC = () => {
                           ) : fs?.status === 'pending' && fs.recipientId === firebaseUser.uid ? (
                             <button
                               type="button"
-                              onClick={() => respondToFriendRequest(fs.id, 'accepted')}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                respondToFriendRequest(fs.id, 'accepted');
+                              }}
                               className="h-8 px-3 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-[10px] font-black uppercase tracking-wider shrink-0"
                             >
                               Accept
@@ -819,7 +880,10 @@ export const ProfileView: React.FC = () => {
                           ) : (
                             <button
                               type="button"
-                              onClick={() => sendFriendRequest(member)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                sendFriendRequest(member);
+                              }}
                               className="h-8 px-3 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-[10px] font-black uppercase tracking-wider inline-flex items-center gap-1 shrink-0"
                             >
                               <UserPlus className="w-3 h-3" />
@@ -880,17 +944,18 @@ export const ProfileView: React.FC = () => {
                       return (
                         <div
                           key={fr.uid}
-                          className="p-4 bg-[#0a0a0c] border border-white/[0.08] rounded-xl flex items-center justify-between gap-3"
+                          onClick={() => openUserProfile(fr.uid, fr)}
+                          className="p-4 bg-[#0a0a0c] border border-white/[0.08] hover:border-[#F5C518]/60 rounded-xl flex items-center justify-between gap-3 cursor-pointer transition-colors"
                         >
                           <div className="flex items-center gap-3 min-w-0">
                             <img
                               src={fr.photoURL}
                               alt={fr.displayName}
                               referrerPolicy="no-referrer"
-                              className="w-11 h-11 rounded-full object-cover border border-[#F5C518]/40 shrink-0"
+                              className="w-11 h-11 rounded-full object-cover object-[50%_18%] border border-[#F5C518]/40 shrink-0"
                             />
                             <div className="min-w-0">
-                              <span className="text-sm font-bold text-white block truncate">
+                              <span className="text-sm font-bold text-white block truncate hover:text-[#F5C518]">
                                 {fr.displayName}
                               </span>
                               <span className="text-xs font-mono text-[#F5C518] block truncate">
@@ -902,7 +967,10 @@ export const ProfileView: React.FC = () => {
                           {fs && (
                             <button
                               type="button"
-                              onClick={() => removeFriend(fs.id)}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                removeFriend(fs.id);
+                              }}
                               className="px-3 py-1.5 rounded-full bg-white/[0.04] hover:bg-rose-950/60 border border-white/[0.1] hover:border-rose-500/40 text-[11px] font-semibold text-[#9BA1A6] hover:text-rose-200 transition-colors shrink-0"
                             >
                               Unfriend
@@ -943,7 +1011,19 @@ export const ProfileView: React.FC = () => {
                     referrerPolicy="no-referrer"
                     className="w-full h-full object-cover group-hover:scale-105 transition-transform"
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity p-2 flex flex-col justify-end">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      deleteWatchEntry(entry.id);
+                    }}
+                    title="Delete diary entry"
+                    aria-label={`Delete ${entry.mediaTitle} from diary`}
+                    className="absolute top-1.5 right-1.5 z-20 w-7 h-7 rounded-full bg-black/80 hover:bg-rose-600 border border-white/20 text-white/80 hover:text-white md:opacity-0 md:group-hover:opacity-100 flex items-center justify-center transition-all"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                  <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity p-2 flex flex-col justify-end pointer-events-none">
                     <span className="text-[11px] font-bold text-white block truncate">
                       {entry.mediaTitle}
                     </span>

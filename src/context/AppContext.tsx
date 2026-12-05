@@ -7,6 +7,8 @@ import {
   deleteDoc,
   getDoc,
   getDocs,
+  getCountFromServer,
+  writeBatch,
   onSnapshot,
   query,
   where,
@@ -17,7 +19,12 @@ import {
   fetchSeasonEpisodesClient,
   searchMultiClient,
   lookupPersonClient,
+  fetchDiscoverCatalogClient,
+  hydrateTraktImportItem,
+  fetchTmdbRecommendationsClient,
+  resolveTmdbIdClient,
 } from '../lib/tmdbClient';
+import { isUnreleased } from '../lib/mediaStatus';
 import {
   MediaItem,
   MediaType,
@@ -30,6 +37,10 @@ import {
   CommunityReview,
   PublicMemberSummary,
   Friendship,
+  TopFourItem,
+  MemberFullProfile,
+  AppGlobalConfig,
+  PersonalizedRecommendation,
 } from '../types';
 import { MEDIA_DATA } from '../data/mediaData';
 import { ACTORS_DATA } from '../data/actorsData';
@@ -176,8 +187,19 @@ interface AppContextType {
   setShowcaseModalOpen: (open: boolean) => void;
   isThemeModalOpen: boolean;
   setThemeModalOpen: (open: boolean) => void;
+  isAdminModalOpen: boolean;
+  setAdminModalOpen: (open: boolean) => void;
+  isWrappedModalOpen: boolean;
+  setWrappedModalOpen: (open: boolean) => void;
 
-  // Universal Media Catalog
+  // Admin & Sitewide Global Config
+  isAdmin: boolean;
+  appConfig: AppGlobalConfig;
+  updateAppConfig: (partial: Partial<AppGlobalConfig>) => Promise<void>;
+  deleteReviewAdmin: (reviewId: string) => Promise<void>;
+  fetchPlatformMetrics: () => Promise<{ totalUsers: number; totalReviews: number; totalFriendships: number }>;
+
+  // Universal Media Catalog & Recommendations
   mediaList: MediaItem[];
   upsertMediaItems: (items: MediaItem[]) => void;
   getMediaById: (id: string, preferredType?: MediaType) => MediaItem | undefined;
@@ -189,6 +211,19 @@ interface AppContextType {
   fetchSeasonEpisodes: (media: MediaItem, seasonNumber: number) => Promise<MediaItem['episodes']>;
   searchUniversalCatalog: (query: string) => Promise<MediaItem[]>;
   isSearchingLive: boolean;
+  getCommunityUserScore: (media: {
+    id: string;
+    imdbId?: string;
+    tmdbId?: number;
+    rating?: number;
+    voteCount?: number;
+    releaseDate?: string;
+    releaseYear?: number;
+    status?: string;
+  }) => number | undefined;
+  personalizedRecommendations: PersonalizedRecommendation[];
+  showCriticBadgesOnCards: boolean;
+  setShowCriticBadgesOnCards: (show: boolean) => void;
 
   // Continue Watching & Stremio Scrobble Sync
   continueWatching: ContinueWatchingItem[];
@@ -243,6 +278,10 @@ interface AppContextType {
   getSeriesCalculatedRating: (mediaId: string) => { average: number | null; ratedCount: number };
   deleteWatchEntry: (id: string) => Promise<void>;
   importHistorySource: (source: 'stremio' | 'trakt' | 'letterboxd' | 'netflix', customEntries?: WatchHistoryEntry[]) => Promise<number>;
+  importTraktJsonFiles: (
+    files: File[],
+    onProgress?: (pct: number, label: string) => void
+  ) => Promise<{ moviesAdded: number; episodesAdded: number; ratingsUpdated: number; watchlistAdded: number }>;
 
   // Watchlist
   watchlist: string[]; // media IDs
@@ -264,7 +303,7 @@ interface AppContextType {
   submitReview: (mediaId: string, rating: number, content: string, hasSpoilers: boolean, seasonNumber?: number) => Promise<void>;
   likeReview: (reviewId: string) => void;
 
-  // Social, Friendships & Member Discovery
+  // Social, Friendships, Member Profiles & Watch Party
   friends: UserProfile[];
   friendships: Friendship[];
   acceptedFriends: PublicMemberSummary[];
@@ -276,6 +315,16 @@ interface AppContextType {
   sendFriendRequest: (target: PublicMemberSummary) => Promise<void>;
   respondToFriendRequest: (friendshipId: string, status: 'accepted' | 'declined') => Promise<void>;
   removeFriend: (friendshipId: string) => Promise<void>;
+  selectedMemberUid: string | null;
+  selectedMemberSeed: PublicMemberSummary | null;
+  openUserProfile: (uid: string, seedSummary?: PublicMemberSummary) => void;
+  closeUserProfile: () => void;
+  fetchUserFullProfile: (uid: string) => Promise<MemberFullProfile | null>;
+  toggleProfileLike: (targetUid: string) => Promise<{ liked: boolean; likesCount: number }>;
+  fetchFriendWatchData: (friendUids: string[]) => Promise<Record<string, {
+    watchedIds: Set<string>;
+    watchlistItems: { mediaId: string; title: string; mediaType: MediaType; posterUrl: string; releaseYear: number }[];
+  }>>;
   friendActivities: FriendActivity[];
   likeActivity: (id: string) => void;
   addFriendActivity: (entry: WatchHistoryEntry) => Promise<void>;
@@ -331,6 +380,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isSettingsModalOpen, setSettingsModalOpen] = useState(false);
   const [isShowcaseModalOpen, setShowcaseModalOpen] = useState(false);
   const [isThemeModalOpen, setThemeModalOpen] = useState(false);
+  const [isAdminModalOpen, setAdminModalOpen] = useState(false);
+  const [isWrappedModalOpen, setWrappedModalOpen] = useState(false);
+  const [selectedMemberUid, setSelectedMemberUid] = useState<string | null>(null);
+  const [selectedMemberSeed, setSelectedMemberSeed] = useState<PublicMemberSummary | null>(null);
+  const [appConfig, setAppConfig] = useState<AppGlobalConfig>({
+    wrapped2026Enabled: false,
+    announcementBanner: '',
+    announcementActive: false,
+  });
 
   const activeModalRequestIdRef = useRef(0);
 
@@ -495,6 +553,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [friendships, setFriendships] = useState<Friendship[]>([]);
   const [communityMembers, setCommunityMembers] = useState<PublicMemberSummary[]>([]);
   const [friendActivities, setFriendActivities] = useState<FriendActivity[]>(FRIEND_ACTIVITIES);
+  const [tmdbSeedBuckets, setTmdbSeedBuckets] = useState<
+    Array<{ seed: MediaItem; items: MediaItem[] }>
+  >([]);
+  const recSeedCacheRef = useRef<Record<string, MediaItem[]>>({});
+  const [showCriticBadgesOnCards, setShowCriticBadgesOnCardsState] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('cinepulse_show_card_critic_badges') === 'true';
+    } catch {
+      return false;
+    }
+  });
+
+  const setShowCriticBadgesOnCards = (show: boolean) => {
+    setShowCriticBadgesOnCardsState(show);
+    try {
+      localStorage.setItem('cinepulse_show_card_critic_badges', show ? 'true' : 'false');
+    } catch {
+      // ignore storage errors
+    }
+  };
 
   // Always derive exact live stats from watchHistory
   const computedStats = useMemo(
@@ -510,6 +588,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }),
     [rawUser, customPosters, computedStats]
   );
+
+  const isAdmin = firebaseUser?.email === 'rogerstold@gmail.com';
+
+  // Listen to global appConfig (sitewide Wrapped 2026 toggle & announcement banner)
+  useEffect(() => {
+    const configRef = doc(db, 'appConfig', 'global');
+    const unsubConfig = onSnapshot(
+      configRef,
+      (snap) => {
+        if (snap.exists()) {
+          const data = snap.data();
+          setAppConfig({
+            wrapped2026Enabled: Boolean(data.wrapped2026Enabled),
+            announcementBanner: String(data.announcementBanner || ''),
+            announcementActive: Boolean(data.announcementActive),
+            updatedAt: data.updatedAt ? String(data.updatedAt) : undefined,
+          });
+        }
+      },
+      () => {
+        // Ignore read errors gracefully when offline
+      }
+    );
+    return () => unsubConfig();
+  }, []);
+
+  // Preload live TMDB / Cinemeta discover catalog on boot so search & recommendations are rich
+  useEffect(() => {
+    let active = true;
+    fetchDiscoverCatalogClient()
+      .then((catalog) => {
+        if (!active || !catalog) return;
+        upsertMediaItems([...catalog.trending, ...catalog.topMovies, ...catalog.topSeries]);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Sync Atmosphere Theme CSS variables globally
   useEffect(() => {
@@ -558,9 +675,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (user) {
         const userRef = doc(db, 'users', user.uid);
         try {
-          const userSnap = await getDoc(userRef);
+          const [userSnap, profileMainSnap] = await Promise.all([
+            getDoc(userRef),
+            getDoc(doc(db, 'users', user.uid, 'profile', 'main')).catch(() => null),
+          ]);
           if (userSnap.exists()) {
             const data = userSnap.data();
+            const mainData = profileMainSnap?.exists() ? profileMainSnap.data() : null;
             const resolvedName = data.displayName || user.displayName || 'Film Explorer';
             const resolvedHandle = data.handle || `@${(user.email || 'user').split('@')[0]}`;
             const normalizedHandleLower = resolvedHandle.replace(/^@/, '').toLowerCase();
@@ -575,6 +696,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ).catch(() => {});
             }
 
+            const rawTopFour: TopFourItem[] = Array.isArray(mainData?.topFour) && mainData.topFour.length > 0
+              ? mainData.topFour
+              : Array.isArray(data.topFour)
+              ? data.topFour
+              : [];
+            const resolvedFavIds: string[] =
+              Array.isArray(mainData?.favoriteIds) && mainData.favoriteIds.length > 0
+                ? mainData.favoriteIds
+                : Array.isArray(data.favoriteIds) && data.favoriteIds.length > 0
+                ? data.favoriteIds
+                : rawTopFour.map((t) => t.id);
+
+            if (rawTopFour.length > 0) {
+              const shellItems: MediaItem[] = rawTopFour.map((tf) => ({
+                id: tf.id,
+                tmdbId: tf.tmdbId || 0,
+                imdbId: tf.imdbId,
+                title: tf.title,
+                mediaType: tf.mediaType === 'tv' ? 'tv' : 'movie',
+                releaseYear: tf.releaseYear || 2024,
+                runtimeMinutes: tf.mediaType === 'tv' ? 50 : 120,
+                genres: [tf.mediaType === 'tv' ? 'Series' : 'Cinema'],
+                director: '',
+                overview: 'Saved in your Top 4 Showcase.',
+                posterUrl: tf.posterUrl,
+                backdropUrl: '',
+                rating: 0,
+                voteCount: 0,
+                trailerYoutubeId: '',
+                streamingPlatforms: [],
+                cast: [],
+                hydrated: false,
+              }));
+              upsertMediaItems(shellItems);
+            }
+
             setRawUser((prev) => ({
               ...prev,
               id: user.uid,
@@ -584,7 +741,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               avatarUrl: data.photoURL || user.photoURL || prev.avatarUrl,
               bannerUrl: data.bannerUrl || prev.bannerUrl,
               bio: data.bio !== undefined ? data.bio : prev.bio,
-              favoriteFourIds: data.favoriteIds || [],
+              favoriteFourIds: resolvedFavIds,
+              topFour: rawTopFour,
               themeGradient: data.themeGradient
                 ? parseThemeGradient(data.themeGradient)
                 : prev.themeGradient,
@@ -1277,6 +1435,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedActor(null);
   };
 
+  const isTargetUnreleased = (
+    mediaId: string,
+    preferredType?: MediaType,
+    seed?: { releaseDate?: string; releaseYear?: number; status?: string; voteCount?: number }
+  ): boolean => {
+    const found = findMediaMatch(mediaId, preferredType);
+    if (!found && !seed) return false;
+    return isUnreleased({
+      releaseDate: found?.releaseDate || seed?.releaseDate,
+      releaseYear: found?.releaseYear || seed?.releaseYear,
+      status: found?.status || seed?.status,
+      voteCount: found?.voteCount ?? seed?.voteCount,
+    });
+  };
+
   const openLogModal = (
     media?: MediaItem,
     prefill?: {
@@ -1287,6 +1460,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       editEntry?: WatchHistoryEntry;
     }
   ) => {
+    if (media && isUnreleased(media)) return;
+    if (prefill?.editEntry && isTargetUnreleased(prefill.editEntry.mediaId, prefill.editEntry.mediaType)) {
+      return;
+    }
     if (media) setSelectedMedia(media);
     setLogModalPrefill(prefill || null);
     setIsLogModalOpen(true);
@@ -1406,6 +1583,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       title: seedMedia?.title || 'Loading title...',
       mediaType: cleanType,
       releaseYear: seedMedia?.releaseYear || new Date().getFullYear(),
+      releaseDate: seedMedia?.releaseDate,
       runtimeMinutes: seedMedia?.runtimeMinutes || (cleanType === 'tv' ? 45 : 120),
       genres: seedMedia?.genres || [cleanType === 'tv' ? 'Series' : 'Cinema'],
       director: seedMedia?.director || '',
@@ -1415,13 +1593,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'https://images.tmdb.org/t/p/w342/1pdfLvkbY9ohJlCjQH2CZjjYVvJ.jpg',
       backdropUrl: seedMedia?.backdropUrl || seedMedia?.posterUrl || '',
       logoUrl: seedMedia?.logoUrl,
-      rating: seedMedia?.rating || 8.0,
-      voteCount: seedMedia?.voteCount || 500,
-      imdbRating: seedMedia?.imdbRating || seedMedia?.rating || 8.0,
+      rating: seedMedia?.rating || 0,
+      voteCount: seedMedia?.voteCount || 0,
+      imdbRating: seedMedia?.imdbRating,
       rottenTomatoes: seedMedia?.rottenTomatoes,
       trailerYoutubeId: seedMedia?.trailerYoutubeId || '',
-      streamingPlatforms: seedMedia?.streamingPlatforms || ['Netflix', 'Max', 'Prime Video'],
+      streamingPlatforms: seedMedia?.streamingPlatforms || [],
       cast: seedMedia?.cast || [],
+      status: seedMedia?.status,
       hydrated: false,
     };
 
@@ -1631,6 +1810,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     episodeNumber: number,
     episodeTitle: string
   ) => {
+    if (isUnreleased(media)) return;
     await logWatchEntry({
       mediaId: media.id,
       mediaTitle: media.title,
@@ -1737,6 +1917,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const markSeasonWatched = async (media: MediaItem, seasonNumber: number) => {
+    if (isUnreleased(media)) return;
     let seasonEps = (media.episodes || []).filter((ep) => ep.season === seasonNumber);
     if (seasonEps.length === 0) {
       const fetched = await fetchSeasonEpisodes(media, seasonNumber);
@@ -1809,6 +1990,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     hasSpoilers: boolean,
     seasonNumber?: number
   ) => {
+    if (isTargetUnreleased(mediaId)) return;
     const rawId = `rev_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -1861,6 +2043,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logWatchEntry = async (entry: Omit<WatchHistoryEntry, 'id'>) => {
+    if (isTargetUnreleased(entry.mediaId, entry.mediaType, { releaseYear: entry.releaseYear })) {
+      return;
+    }
     const rawId = `wh_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '_');
     const newEntry: WatchHistoryEntry = {
@@ -1920,6 +2105,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateWatchEntry = async (id: string, updates: Partial<WatchHistoryEntry>) => {
+    const existing = watchHistory.find((item) => item.id === id);
+    if (existing && isTargetUnreleased(existing.mediaId, existing.mediaType, { releaseYear: existing.releaseYear })) {
+      return;
+    }
     setWatchHistory((prev) =>
       prev.map((item) => (item.id === id ? { ...item, ...updates } : item))
     );
@@ -2115,9 +2304,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const searchCommunityMembers = async (queryStr: string): Promise<PublicMemberSummary[]> => {
     if (!firebaseUser) return [];
     const term = queryStr.trim().replace(/^@/, '').toLowerCase();
+    // Privacy lockdown: never expose or query members when query is < 2 characters
+    if (term.length < 2) {
+      setCommunityMembers([]);
+      return [];
+    }
     try {
       const snap = await getDocs(query(collection(db, 'users'), limit(50)));
-      const allUsers: PublicMemberSummary[] = [];
+      const matches: PublicMemberSummary[] = [];
       snap.forEach((d) => {
         if (d.id === firebaseUser.uid) return;
         const data = d.data();
@@ -2126,13 +2320,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const displayLower = String(data.displayNameLower || displayName).toLowerCase();
         const handleLower = String(data.handleLower || handle.replace(/^@/, '')).toLowerCase();
         if (
-          !term ||
           displayLower.includes(term) ||
           handleLower.includes(term) ||
           displayName.toLowerCase().includes(term) ||
           handle.toLowerCase().includes(term)
         ) {
-          allUsers.push({
+          matches.push({
             uid: data.uid || d.id,
             displayName,
             handle,
@@ -2143,15 +2336,215 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               )}&background=18181b&color=F5C518`,
             bio: data.bio || '',
             favoriteIds: Array.isArray(data.favoriteIds) ? data.favoriteIds : [],
+            topFour: Array.isArray(data.topFour) ? data.topFour : [],
           });
         }
       });
-      setCommunityMembers(allUsers);
-      return allUsers;
+      setCommunityMembers(matches);
+      return matches;
     } catch (err) {
       handleFirestoreError(err, OperationType.LIST, 'users');
       return [];
     }
+  };
+
+  const openUserProfile = (uid: string, seedSummary?: PublicMemberSummary) => {
+    setSelectedMemberUid(uid);
+    setSelectedMemberSeed(seedSummary || null);
+  };
+
+  const closeUserProfile = () => {
+    setSelectedMemberUid(null);
+    setSelectedMemberSeed(null);
+  };
+
+  const fetchUserFullProfile = async (uid: string): Promise<MemberFullProfile | null> => {
+    if (!uid) return null;
+    try {
+      const [userSnap, profileMainSnap, historySnap, watchlistSnap, likesSnap] = await Promise.all([
+        getDoc(doc(db, 'users', uid)),
+        getDoc(doc(db, 'users', uid, 'profile', 'main')).catch(() => null),
+        getDocs(query(collection(db, 'users', uid, 'history'), limit(150))).catch(() => null),
+        getDocs(query(collection(db, 'users', uid, 'watchlist'), limit(150))).catch(() => null),
+        getDocs(query(collection(db, 'users', uid, 'likes'), limit(200))).catch(() => null),
+      ]);
+
+      const uData = userSnap.exists() ? userSnap.data() : {};
+      const mData = profileMainSnap?.exists() ? profileMainSnap.data() : {};
+
+      const displayName = String(uData.displayName || 'CinePulse Member');
+      const handle = String(uData.handle || '@member');
+      const photoURL =
+        uData.photoURL ||
+        `https://ui-avatars.com/api/?name=${encodeURIComponent(displayName)}&background=18181b&color=F5C518`;
+
+      const rawTopFour: TopFourItem[] =
+        Array.isArray(mData?.topFour) && mData.topFour.length > 0
+          ? mData.topFour
+          : Array.isArray(uData.topFour)
+          ? uData.topFour
+          : [];
+
+      const favIds: string[] =
+        Array.isArray(mData?.favoriteIds) && mData.favoriteIds.length > 0
+          ? mData.favoriteIds
+          : Array.isArray(uData.favoriteIds) && uData.favoriteIds.length > 0
+          ? uData.favoriteIds
+          : rawTopFour.map((t) => t.id);
+
+      const resolvedTopFour: TopFourItem[] =
+        rawTopFour.length > 0
+          ? rawTopFour
+          : favIds.slice(0, 4).map((fid) => {
+              const found = getMediaById(fid);
+              return {
+                id: fid,
+                imdbId: found?.imdbId,
+                tmdbId: found?.tmdbId,
+                title: found?.title || fid,
+                mediaType: found?.mediaType || 'movie',
+                posterUrl: found?.posterUrl || '',
+                releaseYear: found?.releaseYear || 2024,
+              };
+            });
+
+      const allHistory: WatchHistoryEntry[] = [];
+      historySnap?.forEach((d) => {
+        const data = d.data();
+        const cleanType = data.type === 'series' || data.type === 'tv' ? 'tv' : 'movie';
+        allHistory.push({
+          id: d.id,
+          mediaId: data.mediaId,
+          mediaTitle: data.title,
+          mediaType: cleanType,
+          posterUrl: data.poster || '',
+          releaseYear: data.year || 2024,
+          watchedAt: data.watchedAt || '',
+          undated: Boolean(data.undated),
+          userRating: typeof data.rating === 'number' ? data.rating : 0,
+          review: data.review || '',
+          hasSpoilers: Boolean(data.hasSpoilers),
+          isRewatch: Boolean(data.isRewatch),
+          isSeasonReview: Boolean(data.isSeasonReview),
+          source: data.source || 'manual',
+          seasonNumber: data.seasonNumber ?? undefined,
+          episodeNumber: data.episodeNumber ?? undefined,
+          episodeTitle: data.episodeTitle ?? undefined,
+        });
+      });
+      allHistory.sort((a, b) => (b.watchedAt || '').localeCompare(a.watchedAt || ''));
+
+      const watchlistIds: string[] = [];
+      watchlistSnap?.forEach((d) => {
+        const data = d.data();
+        if (data.mediaId || d.id) watchlistIds.push(data.mediaId || d.id);
+      });
+
+      let likesCount = 0;
+      let viewerLiked = false;
+      likesSnap?.forEach((d) => {
+        likesCount += 1;
+        if (firebaseUser && d.id === firebaseUser.uid) viewerLiked = true;
+      });
+
+      return {
+        uid,
+        displayName,
+        handle,
+        photoURL,
+        bannerUrl: uData.bannerUrl || undefined,
+        bio: uData.bio || 'CinePulse member',
+        favoriteIds: favIds,
+        topFour: resolvedTopFour,
+        recentHistory: allHistory.slice(0, 10),
+        allHistory,
+        watchlistIds,
+        likesCount,
+        viewerLiked,
+        stats: computeUserStats(allHistory, mediaList),
+      };
+    } catch {
+      return null;
+    }
+  };
+
+  const toggleProfileLike = async (
+    targetUid: string
+  ): Promise<{ liked: boolean; likesCount: number }> => {
+    if (!firebaseUser) {
+      setAuthModalOpen(true);
+      return { liked: false, likesCount: 0 };
+    }
+    const likeRef = doc(db, 'users', targetUid, 'likes', firebaseUser.uid);
+    const existing = await getDoc(likeRef);
+    let liked = false;
+    if (existing.exists()) {
+      await deleteDoc(likeRef);
+      liked = false;
+    } else {
+      await setDoc(likeRef, {
+        userId: firebaseUser.uid,
+        createdAt: new Date().toISOString(),
+      });
+      liked = true;
+    }
+    const snap = await getDocs(collection(db, 'users', targetUid, 'likes'));
+    return { liked, likesCount: snap.size };
+  };
+
+  const fetchFriendWatchData = async (friendUids: string[]) => {
+    const out: Record<
+      string,
+      {
+        watchedIds: Set<string>;
+        watchlistItems: {
+          mediaId: string;
+          title: string;
+          mediaType: MediaType;
+          posterUrl: string;
+          releaseYear: number;
+        }[];
+      }
+    > = {};
+
+    await Promise.all(
+      friendUids.map(async (fUid) => {
+        const watchedIds = new Set<string>();
+        const watchlistItems: {
+          mediaId: string;
+          title: string;
+          mediaType: MediaType;
+          posterUrl: string;
+          releaseYear: number;
+        }[] = [];
+        try {
+          const [hSnap, wSnap] = await Promise.all([
+            getDocs(query(collection(db, 'users', fUid, 'history'), limit(250))),
+            getDocs(query(collection(db, 'users', fUid, 'watchlist'), limit(150))),
+          ]);
+          hSnap.forEach((d) => {
+            const mId = d.data()?.mediaId;
+            if (mId) watchedIds.add(String(mId));
+          });
+          wSnap.forEach((d) => {
+            const data = d.data();
+            const mId = String(data.mediaId || d.id);
+            watchlistItems.push({
+              mediaId: mId,
+              title: String(data.title || mId),
+              mediaType: data.type === 'series' || data.type === 'tv' ? 'tv' : 'movie',
+              posterUrl: String(data.poster || ''),
+              releaseYear: Number(data.year) || 2024,
+            });
+          });
+        } catch {
+          // ignore individual read failures
+        }
+        out[fUid] = { watchedIds, watchlistItems };
+      })
+    );
+
+    return out;
   };
 
   const getFriendshipWithUser = (otherUid: string): Friendship | undefined => {
@@ -2326,21 +2719,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const buildTopFourPayload = (ids: string[]): TopFourItem[] => {
+    return ids.slice(0, 4).map((id) => {
+      const media = getMediaById(id);
+      const existingTf = rawUser.topFour?.find((t) => t.id === id);
+      return {
+        id,
+        imdbId: media?.imdbId || existingTf?.imdbId,
+        tmdbId: media?.tmdbId || existingTf?.tmdbId,
+        title: media?.title || existingTf?.title || id,
+        mediaType: media?.mediaType || existingTf?.mediaType || 'movie',
+        posterUrl: media?.posterUrl || existingTf?.posterUrl || '',
+        releaseYear: media?.releaseYear || existingTf?.releaseYear || 2024,
+      };
+    });
+  };
+
+  const persistFavoriteFourDual = async (cleanIds: string[], topFour: TopFourItem[]) => {
+    if (!firebaseUser) return;
+    const nowIso = new Date().toISOString();
+    try {
+      const batch = writeBatch(db);
+      batch.set(
+        doc(db, 'users', firebaseUser.uid),
+        { favoriteIds: cleanIds, topFour, updatedAt: nowIso },
+        { merge: true }
+      );
+      batch.set(
+        doc(db, 'users', firebaseUser.uid, 'profile', 'main'),
+        { uid: firebaseUser.uid, favoriteIds: cleanIds, topFour, updatedAt: nowIso },
+        { merge: true }
+      );
+      await batch.commit();
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
+    }
+  };
+
   const saveFavoriteFour = async (favoriteIds: string[]) => {
     const cleanIds = Array.from(new Set(favoriteIds)).slice(0, 4);
-    setRawUser((prev) => ({ ...prev, favoriteFourIds: cleanIds }));
-
-    if (firebaseUser) {
-      try {
-        await setDoc(
-          doc(db, 'users', firebaseUser.uid),
-          { favoriteIds: cleanIds, updatedAt: new Date().toISOString() },
-          { merge: true }
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
-      }
-    }
+    const topFour = buildTopFourPayload(cleanIds);
+    setRawUser((prev) => ({ ...prev, favoriteFourIds: cleanIds, topFour }));
+    await persistFavoriteFourDual(cleanIds, topFour);
   };
 
   const toggleFavoriteFour = async (mediaId: string) => {
@@ -2354,19 +2774,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       nextFavorites = [...current, mediaId];
     }
 
-    setRawUser((prev) => ({ ...prev, favoriteFourIds: nextFavorites }));
-
-    if (firebaseUser) {
-      try {
-        await setDoc(
-          doc(db, 'users', firebaseUser.uid),
-          { favoriteIds: nextFavorites, updatedAt: new Date().toISOString() },
-          { merge: true }
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}`);
-      }
-    }
+    const topFour = buildTopFourPayload(nextFavorites);
+    setRawUser((prev) => ({ ...prev, favoriteFourIds: nextFavorites, topFour }));
+    await persistFavoriteFourDual(nextFavorites, topFour);
   };
 
   const setCustomPoster = async (
@@ -2767,6 +3177,834 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { syncedContinue, autoCompleted, historyImported, authKey: activeAuthKey };
   };
 
+  const importTraktJsonFiles = async (
+    files: File[],
+    onProgress?: (pct: number, label: string) => void
+  ): Promise<{ moviesAdded: number; episodesAdded: number; ratingsUpdated: number; watchlistAdded: number }> => {
+    if (!files || files.length === 0) {
+      return { moviesAdded: 0, episodesAdded: 0, ratingsUpdated: 0, watchlistAdded: 0 };
+    }
+
+    onProgress?.(5, 'Reading Trakt JSON files...');
+
+    type PendingLog = Omit<WatchHistoryEntry, 'id'> & { dedupKey: string };
+    const ratingMap = new Map<string, number>();
+    const pendingLogs: PendingLog[] = [];
+    const pendingWatchlist: { imdbId?: string; tmdbId?: number; type: MediaType; title: string; year: number }[] = [];
+
+    const resolveTraktIds = (obj: any, type: MediaType) => {
+      const imdbId = obj?.ids?.imdb && String(obj.ids.imdb).startsWith('tt') ? String(obj.ids.imdb) : undefined;
+      const tmdbId = obj?.ids?.tmdb ? Number(obj.ids.tmdb) : undefined;
+      const key = imdbId || (tmdbId ? `tmdb_${type}_${tmdbId}` : `${type}_${(obj?.title || '').toLowerCase()}`);
+      return { imdbId, tmdbId, key, title: String(obj?.title || 'Untitled'), year: Number(obj?.year) || 2024 };
+    };
+
+    for (const file of files) {
+      try {
+        const rawText = await file.text();
+        const parsed = JSON.parse(rawText);
+        const rows: any[] = Array.isArray(parsed) ? parsed : [];
+        const fname = file.name.toLowerCase();
+
+        for (const row of rows) {
+          if (fname.includes('rating') || typeof row.rating === 'number') {
+            if (row.movie) {
+              const info = resolveTraktIds(row.movie, 'movie');
+              const stars = Math.round((Number(row.rating) / 2) * 2) / 2;
+              if (stars > 0) ratingMap.set(info.key, stars);
+            } else if (row.show && !row.episode) {
+              const info = resolveTraktIds(row.show, 'tv');
+              const stars = Math.round((Number(row.rating) / 2) * 2) / 2;
+              if (stars > 0) ratingMap.set(info.key, stars);
+            } else if (row.show && row.episode) {
+              const info = resolveTraktIds(row.show, 'tv');
+              const stars = Math.round((Number(row.rating) / 2) * 2) / 2;
+              const sNum = Number(row.episode.season) || 1;
+              const eNum = Number(row.episode.number) || 1;
+              if (stars > 0) ratingMap.set(`${info.key}_s${sNum}e${eNum}`, stars);
+            }
+          }
+
+          if (fname.includes('watchlist') || row.rank !== undefined || (row.listed_at && (row.movie || row.show))) {
+            if (row.movie) {
+              const info = resolveTraktIds(row.movie, 'movie');
+              pendingWatchlist.push({ ...info, type: 'movie' });
+            } else if (row.show) {
+              const info = resolveTraktIds(row.show, 'tv');
+              pendingWatchlist.push({ ...info, type: 'tv' });
+            }
+            continue;
+          }
+
+          if (row.movie && (row.plays || row.last_watched_at || fname.includes('watched'))) {
+            const info = resolveTraktIds(row.movie, 'movie');
+            const watchedAt =
+              typeof row.last_watched_at === 'string'
+                ? row.last_watched_at.slice(0, 10)
+                : new Date().toISOString().split('T')[0];
+            pendingLogs.push({
+              dedupKey: `movie_${info.key}_${watchedAt}`,
+              mediaId: info.imdbId || info.key,
+              mediaTitle: info.title,
+              mediaType: 'movie',
+              posterUrl: '',
+              releaseYear: info.year,
+              watchedAt,
+              userRating: ratingMap.get(info.key) || 0,
+              isRewatch: (Number(row.plays) || 1) > 1,
+              source: 'trakt',
+              _imdbId: info.imdbId,
+              _tmdbId: info.tmdbId,
+            } as any);
+          } else if (row.show && Array.isArray(row.seasons)) {
+            const info = resolveTraktIds(row.show, 'tv');
+            for (const s of row.seasons) {
+              const sNum = Number(s?.number) || 1;
+              for (const ep of s?.episodes || []) {
+                const eNum = Number(ep?.number) || 1;
+                const watchedAt =
+                  typeof ep.last_watched_at === 'string'
+                    ? ep.last_watched_at.slice(0, 10)
+                    : typeof row.last_watched_at === 'string'
+                    ? row.last_watched_at.slice(0, 10)
+                    : new Date().toISOString().split('T')[0];
+                const epRateKey = `${info.key}_s${sNum}e${eNum}`;
+                pendingLogs.push({
+                  dedupKey: `tv_${info.key}_s${sNum}e${eNum}`,
+                  mediaId: info.imdbId || info.key,
+                  mediaTitle: info.title,
+                  mediaType: 'tv',
+                  posterUrl: '',
+                  releaseYear: info.year,
+                  watchedAt,
+                  userRating: ratingMap.get(epRateKey) || 0,
+                  isRewatch: (Number(ep.plays) || 1) > 1,
+                  source: 'trakt',
+                  seasonNumber: sNum,
+                  episodeNumber: eNum,
+                  episodeTitle: `Episode ${eNum}`,
+                  _imdbId: info.imdbId,
+                  _tmdbId: info.tmdbId,
+                } as any);
+              }
+            }
+          }
+        }
+      } catch {
+        // Skip invalid JSON file safely
+      }
+    }
+
+    // Apply ratingMap pass over logs & update existing watchHistory ratings if present
+    let ratingsUpdated = 0;
+    const existingKeys = new Set(
+      watchHistory.map((h) =>
+        h.mediaType === 'tv' && h.episodeNumber
+          ? `tv_${h.mediaId}_s${h.seasonNumber || 1}e${h.episodeNumber}`
+          : `movie_${h.mediaId}_${h.watchedAt}`
+      )
+    );
+
+    const uniqueLogs: (Omit<WatchHistoryEntry, 'id'> & { _imdbId?: string; _tmdbId?: number })[] = [];
+    const seenBatchKeys = new Set<string>();
+    for (const log of pendingLogs) {
+      if (existingKeys.has(log.dedupKey) || seenBatchKeys.has(log.dedupKey)) continue;
+      seenBatchKeys.add(log.dedupKey);
+      const { dedupKey: _d, ...rest } = log;
+      uniqueLogs.push(rest);
+    }
+
+    // Group hydration by distinct title so shows with 50 episodes only lookup once!
+    const distinctTargets = new Map<string, { imdbId?: string; tmdbId?: number; type: MediaType; title: string; year: number }>();
+    for (const l of uniqueLogs) {
+      const k = `${l.mediaType}_${l._imdbId || l._tmdbId || l.mediaTitle}`;
+      if (!distinctTargets.has(k)) {
+        distinctTargets.set(k, {
+          imdbId: l._imdbId,
+          tmdbId: l._tmdbId,
+          type: l.mediaType,
+          title: l.mediaTitle,
+          year: l.releaseYear,
+        });
+      }
+    }
+    for (const w of pendingWatchlist) {
+      const k = `${w.type}_${w.imdbId || w.tmdbId || w.title}`;
+      if (!distinctTargets.has(k)) {
+        distinctTargets.set(k, w);
+      }
+    }
+
+    const hydratedCache = new Map<string, Awaited<ReturnType<typeof hydrateTraktImportItem>>>();
+    const targetEntries = Array.from(distinctTargets.entries());
+    const hydratedMediaItems: MediaItem[] = [];
+
+    for (let i = 0; i < targetEntries.length; i++) {
+      const [key, params] = targetEntries[i];
+      const pct = 15 + Math.round(((i + 1) / Math.max(1, targetEntries.length)) * 55);
+      onProgress?.(pct, `Hydrating ${params.title} (${i + 1}/${targetEntries.length})...`);
+      const res = await hydrateTraktImportItem(params);
+      hydratedCache.set(key, res);
+      if (res.mediaItem) hydratedMediaItems.push(res.mediaItem);
+    }
+
+    if (hydratedMediaItems.length > 0) {
+      upsertMediaItems(hydratedMediaItems);
+    }
+
+    const finalHistoryEntries: WatchHistoryEntry[] = [];
+    let moviesAdded = 0;
+    let episodesAdded = 0;
+
+    for (let idx = 0; idx < uniqueLogs.length; idx++) {
+      const l = uniqueLogs[idx];
+      const k = `${l.mediaType}_${l._imdbId || l._tmdbId || l.mediaTitle}`;
+      const hyd = hydratedCache.get(k);
+      const resolvedMediaId = hyd?.mediaId || l.mediaId;
+      const rateLookup =
+        l.mediaType === 'tv' && l.episodeNumber
+          ? ratingMap.get(`${resolvedMediaId}_s${l.seasonNumber || 1}e${l.episodeNumber}`) ||
+            ratingMap.get(`${l.mediaId}_s${l.seasonNumber || 1}e${l.episodeNumber}`)
+          : ratingMap.get(resolvedMediaId) || ratingMap.get(l.mediaId);
+
+      const finalRating = l.userRating || rateLookup || 0;
+      if (finalRating > 0) ratingsUpdated += 1;
+      if (l.mediaType === 'movie') moviesAdded += 1;
+      else episodesAdded += 1;
+
+      finalHistoryEntries.push({
+        id: `trakt_${Date.now()}_${idx}_${Math.random().toString(36).substring(2, 6)}`,
+        mediaId: resolvedMediaId,
+        mediaTitle: hyd?.title || l.mediaTitle,
+        mediaType: l.mediaType,
+        posterUrl: hyd?.posterUrl || l.posterUrl || '',
+        releaseYear: hyd?.releaseYear || l.releaseYear,
+        watchedAt: l.watchedAt,
+        userRating: finalRating,
+        isRewatch: l.isRewatch,
+        source: 'trakt',
+        seasonNumber: l.seasonNumber,
+        episodeNumber: l.episodeNumber,
+        episodeTitle: l.episodeTitle,
+      });
+    }
+
+    // Apply standalone ratings to already-logged watchHistory items
+    const ratingPatchEntries: WatchHistoryEntry[] = [];
+    if (ratingMap.size > 0) {
+      setWatchHistory((prev) =>
+        prev.map((h) => {
+          const rKey =
+            h.mediaType === 'tv' && h.episodeNumber
+              ? `${h.mediaId}_s${h.seasonNumber || 1}e${h.episodeNumber}`
+              : h.mediaId;
+          const newStar = ratingMap.get(rKey);
+          if (newStar && newStar > 0 && h.userRating !== newStar) {
+            ratingsUpdated += 1;
+            const patched = { ...h, userRating: newStar };
+            ratingPatchEntries.push(patched);
+            return patched;
+          }
+          return h;
+        })
+      );
+    }
+
+    if (finalHistoryEntries.length > 0) {
+      setWatchHistory((prev) => [...finalHistoryEntries, ...prev]);
+    }
+
+    // Watchlist deduplication
+    const currentWatchSet = new Set(watchlist);
+    const newWatchItems: { mediaId: string; title: string; type: MediaType; poster: string; year: number }[] = [];
+    for (const w of pendingWatchlist) {
+      const k = `${w.type}_${w.imdbId || w.tmdbId || w.title}`;
+      const hyd = hydratedCache.get(k);
+      const mId = hyd?.mediaId || w.imdbId || `tmdb_${w.type}_${w.tmdbId || w.title}`;
+      if (!currentWatchSet.has(mId)) {
+        currentWatchSet.add(mId);
+        newWatchItems.push({
+          mediaId: mId,
+          title: hyd?.title || w.title,
+          type: w.type,
+          poster: hyd?.posterUrl || '',
+          year: hyd?.releaseYear || w.year,
+        });
+      }
+    }
+    if (newWatchItems.length > 0) {
+      setWatchlist((prev) => Array.from(new Set([...prev, ...newWatchItems.map((n) => n.mediaId)])));
+    }
+
+    // Batch write to Firestore in safe chunks of 350
+    if (firebaseUser) {
+      onProgress?.(78, 'Saving imported entries to Firestore...');
+      const writeOps: (() => { ref: ReturnType<typeof doc>; data: Record<string, any> })[] = [];
+
+      for (const item of finalHistoryEntries) {
+        const safeId = item.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+        writeOps.push(() => ({
+          ref: doc(db, 'users', firebaseUser.uid, 'history', safeId),
+          data: {
+            id: safeId,
+            userId: firebaseUser.uid,
+            mediaId: item.mediaId.slice(0, 128),
+            title: item.mediaTitle.slice(0, 300),
+            type: item.mediaType === 'tv' ? 'series' : 'movie',
+            poster: (item.posterUrl || '').slice(0, 1000),
+            year: item.releaseYear || 2024,
+            rating: item.userRating || 0,
+            watchedAt: item.watchedAt,
+            isRewatch: Boolean(item.isRewatch),
+            source: 'trakt',
+            seasonNumber: item.seasonNumber ?? null,
+            episodeNumber: item.episodeNumber ?? null,
+            episodeTitle: item.episodeTitle ?? null,
+          },
+        }));
+      }
+
+      for (const patch of ratingPatchEntries) {
+        const safeId = patch.id.replace(/[^a-zA-Z0-9_-]/g, '_');
+        writeOps.push(() => ({
+          ref: doc(db, 'users', firebaseUser.uid, 'history', safeId),
+          data: {
+            id: safeId,
+            userId: firebaseUser.uid,
+            mediaId: patch.mediaId.slice(0, 128),
+            title: patch.mediaTitle.slice(0, 300),
+            type: patch.mediaType === 'tv' ? 'series' : 'movie',
+            rating: patch.userRating,
+          },
+        }));
+      }
+
+      for (const wl of newWatchItems) {
+        const safeWlId = wl.mediaId.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+        writeOps.push(() => ({
+          ref: doc(db, 'users', firebaseUser.uid, 'watchlist', safeWlId),
+          data: {
+            mediaId: wl.mediaId.slice(0, 128),
+            userId: firebaseUser.uid,
+            title: wl.title.slice(0, 300),
+            type: wl.type === 'tv' ? 'series' : 'movie',
+            poster: wl.poster.slice(0, 1000),
+            year: wl.year,
+          },
+        }));
+      }
+
+      for (let i = 0; i < writeOps.length; i += 350) {
+        const chunk = writeOps.slice(i, i + 350);
+        const batch = writeBatch(db);
+        for (const makeOp of chunk) {
+          const { ref, data } = makeOp();
+          batch.set(ref, data, { merge: true });
+        }
+        await batch.commit();
+        const pct = 80 + Math.round(((i + chunk.length) / Math.max(1, writeOps.length)) * 20);
+        onProgress?.(pct, `Synced ${i + chunk.length}/${writeOps.length} items to cloud...`);
+      }
+    }
+
+    onProgress?.(100, 'Trakt import complete!');
+    return {
+      moviesAdded,
+      episodesAdded,
+      ratingsUpdated,
+      watchlistAdded: newWatchItems.length,
+    };
+  };
+
+  const updateAppConfig = async (partial: Partial<AppGlobalConfig>) => {
+    if (!isAdmin) return;
+    const nextConfig: AppGlobalConfig = {
+      ...appConfig,
+      ...partial,
+      updatedAt: new Date().toISOString(),
+    };
+    setAppConfig(nextConfig);
+    try {
+      await setDoc(doc(db, 'appConfig', 'global'), nextConfig, { merge: true });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, 'appConfig/global');
+    }
+  };
+
+  const deleteReviewAdmin = async (reviewId: string) => {
+    if (!isAdmin) return;
+    setCommunityReviews((prev) => prev.filter((r) => r.id !== reviewId));
+    try {
+      await deleteDoc(doc(db, 'reviews', reviewId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `reviews/${reviewId}`);
+    }
+  };
+
+  const fetchPlatformMetrics = async () => {
+    if (!isAdmin) return { totalUsers: 0, totalReviews: 0, totalFriendships: 0 };
+    try {
+      const [uCount, rCount, fCount] = await Promise.all([
+        getCountFromServer(collection(db, 'users')).catch(() => null),
+        getCountFromServer(collection(db, 'reviews')).catch(() => null),
+        getCountFromServer(collection(db, 'friendships')).catch(() => null),
+      ]);
+      return {
+        totalUsers: uCount?.data().count || 0,
+        totalReviews: rCount?.data().count || communityReviews.length,
+        totalFriendships: fCount?.data().count || 0,
+      };
+    } catch {
+      return {
+        totalUsers: 0,
+        totalReviews: communityReviews.length,
+        totalFriendships: friendships.length,
+      };
+    }
+  };
+
+  const getCommunityUserScore = (media: {
+    id: string;
+    imdbId?: string;
+    tmdbId?: number;
+    rating?: number;
+    voteCount?: number;
+    releaseDate?: string;
+    releaseYear?: number;
+    status?: string;
+  }): number | undefined => {
+    const today = new Date().toISOString().split('T')[0];
+    const currentYear = new Date().getFullYear();
+    const st = (media.status || '').toLowerCase();
+    if (['planned', 'in production', 'post production', 'rumored'].includes(st)) return undefined;
+    if (media.releaseDate && media.releaseDate > today) return undefined;
+    if (!media.releaseDate && media.releaseYear && media.releaseYear > currentYear) return undefined;
+
+    const aliases = getMediaAliases(media.id);
+    if (media.imdbId) aliases.add(media.imdbId);
+    if (media.tmdbId) aliases.add(String(media.tmdbId));
+
+    const ratings: number[] = [];
+    for (const r of communityReviews) {
+      if (aliases.has(r.mediaId) && r.rating > 0) {
+        ratings.push(r.rating > 5 ? r.rating / 2 : r.rating);
+      }
+    }
+    for (const h of watchHistory) {
+      if (aliases.has(h.mediaId) && h.userRating > 0) {
+        ratings.push(h.userRating > 5 ? h.userRating / 2 : h.userRating);
+      }
+    }
+    if (ratings.length > 0) {
+      const avg = ratings.reduce((a, b) => a + b, 0) / ratings.length;
+      return Math.round(avg * 10) / 10;
+    }
+    if ((media.voteCount || 0) > 0 && (media.rating || 0) > 0) {
+      return Math.round(((media.rating || 0) / 2) * 10) / 10;
+    }
+    return undefined;
+  };
+
+  // Pick up to 3 top user seeds (Top 4 Showcase + highest-rated history) for live TMDB recommendations
+  const topSeedMedia = useMemo(() => {
+    const seeds: MediaItem[] = [];
+    const seenSeedKeys = new Set<string>();
+
+    const pushSeed = (m?: MediaItem) => {
+      if (!m) return;
+      const keys = [
+        m.id,
+        m.imdbId,
+        m.tmdbId ? `tmdb_${m.mediaType}_${m.tmdbId}` : undefined,
+        m.title.trim().toLowerCase(),
+      ].filter(Boolean) as string[];
+      if (keys.some((k) => seenSeedKeys.has(k))) return;
+      keys.forEach((k) => seenSeedKeys.add(k));
+      seeds.push(m);
+    };
+
+    // 1. Prioritize Top 4 Favorites
+    for (const fid of rawUser.favoriteFourIds || []) {
+      const found = findMediaMatch(fid);
+      if (found) pushSeed(found);
+      if (seeds.length >= 3) break;
+    }
+
+    // 2. Also check Top 4 hydrated summaries if not yet in mediaList
+    for (const tf of rawUser.topFour || []) {
+      if (seeds.length >= 3) break;
+      const found = findMediaMatch(tf.id, tf.mediaType);
+      if (found) {
+        pushSeed(found);
+      } else {
+        pushSeed({
+          id: tf.id,
+          tmdbId: tf.tmdbId || 0,
+          imdbId: tf.imdbId,
+          title: tf.title,
+          mediaType: tf.mediaType,
+          releaseYear: tf.releaseYear || 2024,
+          runtimeMinutes: tf.mediaType === 'tv' ? 45 : 120,
+          genres: [],
+          director: '',
+          overview: '',
+          posterUrl: tf.posterUrl,
+          backdropUrl: '',
+          rating: 0,
+          voteCount: 0,
+          trailerYoutubeId: '',
+          streamingPlatforms: [],
+          cast: [],
+        });
+      }
+    }
+
+    // 3. Fill remaining seed slots with highest-rated watchHistory titles (>= 4 stars)
+    if (seeds.length < 3) {
+      const rankedHistory = [...watchHistory]
+        .filter((h) => (h.userRating > 5 ? h.userRating / 2 : h.userRating) >= 4)
+        .sort((a, b) => {
+          const ra = a.userRating > 5 ? a.userRating / 2 : a.userRating;
+          const rb = b.userRating > 5 ? b.userRating / 2 : b.userRating;
+          if (rb !== ra) return rb - ra;
+          return (b.watchedAt || '').localeCompare(a.watchedAt || '');
+        });
+
+      for (const h of rankedHistory) {
+        const found = findMediaMatch(h.mediaId, h.mediaType);
+        if (found) {
+          pushSeed(found);
+        } else {
+          pushSeed({
+            id: h.mediaId,
+            tmdbId: /^\d+$/.test(h.mediaId) ? Number(h.mediaId) : 0,
+            imdbId: h.mediaId.startsWith('tt') ? h.mediaId : undefined,
+            title: h.mediaTitle,
+            mediaType: h.mediaType,
+            releaseYear: h.releaseYear || 2024,
+            runtimeMinutes: h.mediaType === 'tv' ? 45 : 120,
+            genres: [],
+            director: '',
+            overview: '',
+            posterUrl: h.posterUrl,
+            backdropUrl: '',
+            rating: 0,
+            voteCount: 0,
+            trailerYoutubeId: '',
+            streamingPlatforms: [],
+            cast: [],
+          });
+        }
+        if (seeds.length >= 3) break;
+      }
+    }
+
+    return seeds.slice(0, 3);
+  }, [rawUser.favoriteFourIds, rawUser.topFour, watchHistory, mediaList]);
+
+  const topSeedKey = useMemo(
+    () => topSeedMedia.map((s) => `${s.id}:${s.tmdbId || 0}:${s.imdbId || ''}`).join('|'),
+    [topSeedMedia]
+  );
+
+  useEffect(() => {
+    if (topSeedMedia.length === 0) {
+      setTmdbSeedBuckets([]);
+      return;
+    }
+
+    let cancelled = false;
+
+    const loadRecommendations = async () => {
+      const allUpserts: MediaItem[] = [];
+      const buckets: Array<{ seed: MediaItem; items: MediaItem[] }> = [];
+
+      await Promise.all(
+        topSeedMedia.map(async (seed) => {
+          const cacheKey = `${seed.mediaType}_${seed.imdbId || seed.tmdbId || seed.id}`;
+          let items = recSeedCacheRef.current[cacheKey];
+          if (!items) {
+            const tmdbId =
+              seed.tmdbId && seed.tmdbId > 0
+                ? seed.tmdbId
+                : await resolveTmdbIdClient(
+                    seed.id,
+                    seed.mediaType,
+                    seed.tmdbId,
+                    seed.imdbId,
+                    seed.title
+                  );
+            if (!tmdbId) return;
+            items = await fetchTmdbRecommendationsClient(tmdbId, seed.mediaType);
+            recSeedCacheRef.current[cacheKey] = items;
+          }
+          if (items && items.length > 0) {
+            buckets.push({ seed, items });
+            allUpserts.push(...items);
+          }
+        })
+      );
+
+      if (cancelled) return;
+      if (allUpserts.length > 0) {
+        upsertMediaItems(allUpserts);
+      }
+      // Preserve seed order from topSeedMedia
+      const orderedBuckets = topSeedMedia
+        .map((s) => buckets.find((b) => b.seed.id === s.id))
+        .filter((b): b is { seed: MediaItem; items: MediaItem[] } => Boolean(b));
+      setTmdbSeedBuckets(orderedBuckets);
+    };
+
+    loadRecommendations().catch(() => {});
+
+    return () => {
+      cancelled = true;
+    };
+  }, [topSeedKey]);
+
+  const personalizedRecommendations: PersonalizedRecommendation[] = useMemo(() => {
+    const excludedIds = new Set<string>();
+    const excludedTitles = new Set<string>();
+    const favEntries: { media: MediaItem; weight: number }[] = [];
+
+    const addExclusionAliases = (
+      rawId?: string,
+      type?: MediaType,
+      title?: string,
+      imdbId?: string,
+      tmdbId?: number
+    ) => {
+      if (rawId) excludedIds.add(rawId);
+      if (imdbId) excludedIds.add(imdbId);
+      if (tmdbId && tmdbId > 0) {
+        excludedIds.add(String(tmdbId));
+        if (type) excludedIds.add(`tmdb_${type}_${tmdbId}`);
+        excludedIds.add(`tmdb_movie_${tmdbId}`);
+        excludedIds.add(`tmdb_tv_${tmdbId}`);
+      }
+      if (title) excludedTitles.add(title.trim().toLowerCase());
+      if (rawId) {
+        const matched = findMediaMatch(rawId, type);
+        if (matched) {
+          excludedIds.add(matched.id);
+          if (matched.imdbId) excludedIds.add(matched.imdbId);
+          if (matched.tmdbId > 0) {
+            excludedIds.add(String(matched.tmdbId));
+            excludedIds.add(`tmdb_${matched.mediaType}_${matched.tmdbId}`);
+          }
+          excludedTitles.add(matched.title.trim().toLowerCase());
+        }
+      }
+    };
+
+    for (const h of watchHistory) {
+      addExclusionAliases(h.mediaId, h.mediaType, h.mediaTitle);
+      const found = findMediaMatch(h.mediaId, h.mediaType);
+      const stars = h.userRating > 5 ? h.userRating / 2 : h.userRating;
+      if (found && stars >= 3.5) {
+        favEntries.push({ media: found, weight: stars >= 4.5 ? 3 : 2 });
+      }
+    }
+
+    for (const fid of rawUser.favoriteFourIds || []) {
+      addExclusionAliases(fid);
+      const found = findMediaMatch(fid);
+      if (found) favEntries.push({ media: found, weight: 3.5 });
+    }
+
+    for (const tf of rawUser.topFour || []) {
+      addExclusionAliases(tf.id, tf.mediaType, tf.title, tf.imdbId, tf.tmdbId);
+    }
+
+    const isItemExcluded = (m: MediaItem): boolean => {
+      if (excludedIds.has(m.id)) return true;
+      if (m.imdbId && excludedIds.has(m.imdbId)) return true;
+      if (m.tmdbId > 0) {
+        if (excludedIds.has(String(m.tmdbId)) || excludedIds.has(`tmdb_${m.mediaType}_${m.tmdbId}`)) {
+          return true;
+        }
+      }
+      if (excludedTitles.has(m.title.trim().toLowerCase())) return true;
+      return false;
+    };
+
+    const genreWeights = new Map<string, number>();
+    const directorWeights = new Map<string, number>();
+    const castWeights = new Map<string, number>();
+    const eraWeights = new Map<number, number>();
+
+    for (const { media, weight } of favEntries) {
+      for (const g of media.genres || []) {
+        if (g === 'Cinema' || g === 'Series') continue;
+        genreWeights.set(g.toLowerCase(), (genreWeights.get(g.toLowerCase()) || 0) + weight);
+      }
+      if (media.director) {
+        for (const d of media.director.split(',').map((s) => s.trim()).filter(Boolean)) {
+          directorWeights.set(d.toLowerCase(), (directorWeights.get(d.toLowerCase()) || 0) + weight);
+        }
+      }
+      for (const actor of (media.cast || []).slice(0, 5)) {
+        if (actor.name) {
+          castWeights.set(actor.name.toLowerCase(), (castWeights.get(actor.name.toLowerCase()) || 0) + weight);
+        }
+      }
+      if (media.releaseYear) {
+        const decade = Math.floor(media.releaseYear / 10) * 10;
+        eraWeights.set(decade, (eraWeights.get(decade) || 0) + weight * 0.5);
+      }
+    }
+
+    // Deterministic variance (-2..+2) so real recommendations naturally span 76%–97%
+    const computeJitter = (key: string) => {
+      let hash = 0;
+      for (let i = 0; i < key.length; i++) {
+        hash = (hash * 31 + key.charCodeAt(i)) | 0;
+      }
+      return (Math.abs(hash) % 5) - 2;
+    };
+
+    // 1. Primary path: genuine TMDB /recommendations from the user's top 3 seeds
+    if (tmdbSeedBuckets.some((b) => b.items.length > 0)) {
+      const deduped = new Map<string, PersonalizedRecommendation>();
+
+      for (const { seed, items } of tmdbSeedBuckets) {
+        const seedGenres = new Set(
+          (seed.genres || [])
+            .map((g) => g.toLowerCase())
+            .filter((g) => g !== 'cinema' && g !== 'series')
+        );
+        const seedDirectors = new Set(
+          (seed.director || '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean)
+        );
+        const seedCast = new Set(
+          (seed.cast || []).slice(0, 6).map((c) => c.name.toLowerCase()).filter(Boolean)
+        );
+
+        items.forEach((rawItem, idx) => {
+          const item = findMediaMatch(rawItem.id, rawItem.mediaType) || rawItem;
+          if (!item.posterUrl) return;
+          if (isUnreleased(item) || isItemExcluded(item)) return;
+
+          const candGenres = (item.genres || []).map((g) => g.toLowerCase());
+          let sharedGenreScore = 0;
+          for (const g of candGenres) {
+            if (seedGenres.has(g)) sharedGenreScore += 1;
+            if ((genreWeights.get(g) || 0) > 0) sharedGenreScore += 0.5;
+          }
+          const genreFactor = Math.min(1, sharedGenreScore / 3);
+
+          let personBonus = 0;
+          const itemDirectors = (item.director || '')
+            .split(',')
+            .map((s) => s.trim().toLowerCase())
+            .filter(Boolean);
+          if (itemDirectors.some((d) => seedDirectors.has(d) || (directorWeights.get(d) || 0) > 0)) {
+            personBonus += 3;
+          }
+          const itemCast = (item.cast || []).slice(0, 6).map((c) => c.name.toLowerCase());
+          if (itemCast.some((c) => seedCast.has(c) || (castWeights.get(c) || 0) > 0)) {
+            personBonus += 2;
+          }
+
+          const tmdbQuality = Math.max(
+            0,
+            Math.min(1, ((item.imdbRating || item.rating || 6.6) - 5.5) / 3.5)
+          );
+          const rankFactor = Math.max(0, 1 - idx * 0.068);
+          const jitter = computeJitter(String(item.tmdbId || item.id));
+
+          const matchPercent = Math.min(
+            97,
+            Math.max(
+              76,
+              Math.round(76 + rankFactor * 9 + genreFactor * 6 + tmdbQuality * 4 + personBonus + jitter)
+            )
+          );
+
+          const dedupeKey = `${item.mediaType}_${item.tmdbId || item.imdbId || item.id}`;
+          const prev = deduped.get(dedupeKey);
+          if (!prev || matchPercent > prev.matchPercent) {
+            deduped.set(dedupeKey, {
+              media: item,
+              matchPercent,
+              reason: `Because you loved ${seed.title}`,
+            });
+          }
+        });
+      }
+
+      const tmdbResults = Array.from(deduped.values())
+        .sort((a, b) => b.matchPercent - a.matchPercent)
+        .slice(0, 16);
+
+      if (tmdbResults.length > 0) {
+        return tmdbResults;
+      }
+    }
+
+    // 2. Offline / Demo Fallback: never slap fake "Because you loved X" onto static catalog items
+    const candidates = mediaList.filter((m) => {
+      if (!m.posterUrl || isItemExcluded(m)) return false;
+      if (isUnreleased(m)) return false;
+      return true;
+    });
+
+    const scored: PersonalizedRecommendation[] = candidates.map((m, idx) => {
+      if (favEntries.length === 0) {
+        const quality = m.imdbRating || m.rating || 7.2;
+        const pct = Math.min(95, Math.max(76, Math.round(70 + quality * 2.7 + computeJitter(m.id))));
+        return {
+          media: m,
+          matchPercent: pct,
+          reason: `Critically acclaimed ${m.genres[0] || (m.mediaType === 'tv' ? 'Series' : 'Cinema')}`,
+        };
+      }
+
+      let score = 0;
+      let topReason = '';
+      const matchedGenres: string[] = [];
+
+      for (const g of m.genres || []) {
+        const w = genreWeights.get(g.toLowerCase()) || 0;
+        if (w > 0) {
+          score += w * 3.5;
+          matchedGenres.push(g);
+        }
+      }
+
+      for (const d of (m.director || '').split(',').map((s) => s.trim()).filter(Boolean)) {
+        const dw = directorWeights.get(d.toLowerCase()) || 0;
+        if (dw > 0) {
+          score += dw * 7;
+          topReason = `Directed by ${d}`;
+        }
+      }
+
+      const decade = Math.floor((m.releaseYear || 2020) / 10) * 10;
+      score += (eraWeights.get(decade) || 0) * 1.4;
+      score += Math.max(0, ((m.imdbRating || m.rating || 7.0) - 6.0) * 2.5);
+
+      if (!topReason) {
+        if (matchedGenres.length > 0) {
+          topReason = `Matches your ${matchedGenres[0]} taste`;
+        } else {
+          topReason = `Critically acclaimed ${m.genres[0] || (m.mediaType === 'tv' ? 'Series' : 'Cinema')}`;
+        }
+      }
+
+      const jitter = computeJitter(`${m.id}_${idx}`);
+      const matchPercent = Math.min(96, Math.max(76, Math.round(76 + Math.min(18, score * 0.65) + jitter)));
+      return { media: m, matchPercent, reason: topReason };
+    });
+
+    scored.sort((a, b) => b.matchPercent - a.matchPercent);
+    return scored.slice(0, 16);
+  }, [tmdbSeedBuckets, watchHistory, rawUser.favoriteFourIds, rawUser.topFour, mediaList]);
+
   return (
     <AppContext.Provider
       value={{
@@ -2788,6 +4026,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setShowcaseModalOpen,
         isThemeModalOpen,
         setThemeModalOpen,
+        isAdminModalOpen,
+        setAdminModalOpen,
+        isWrappedModalOpen,
+        setWrappedModalOpen,
+        isAdmin,
+        appConfig,
+        updateAppConfig,
+        deleteReviewAdmin,
+        fetchPlatformMetrics,
         mediaList,
         upsertMediaItems,
         getMediaById,
@@ -2795,6 +4042,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fetchSeasonEpisodes,
         searchUniversalCatalog,
         isSearchingLive,
+        getCommunityUserScore,
+        personalizedRecommendations,
+        showCriticBadgesOnCards,
+        setShowCriticBadgesOnCards,
         continueWatching,
         upsertContinueWatching,
         markContinueWatchingWatched,
@@ -2832,6 +4083,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         getSeriesCalculatedRating,
         deleteWatchEntry,
         importHistorySource,
+        importTraktJsonFiles,
         watchlist,
         toggleWatchlist,
         isInWatchlist,
@@ -2857,6 +4109,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sendFriendRequest,
         respondToFriendRequest,
         removeFriend,
+        selectedMemberUid,
+        selectedMemberSeed,
+        openUserProfile,
+        closeUserProfile,
+        fetchUserFullProfile,
+        toggleProfileLike,
+        fetchFriendWatchData,
         friendActivities,
         likeActivity,
         addFriendActivity,

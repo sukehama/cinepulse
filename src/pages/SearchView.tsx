@@ -42,11 +42,11 @@ export const SearchView: React.FC = () => {
     openActorProfile,
     firebaseUser,
     setAuthModalOpen,
-    communityMembers,
     searchCommunityMembers,
     getFriendshipWithUser,
     sendFriendRequest,
     respondToFriendRequest,
+    openUserProfile,
   } = useApp();
 
   const [query, setQuery] = useState('');
@@ -61,18 +61,20 @@ export const SearchView: React.FC = () => {
     actors: [],
   });
 
-  // Search Members via Firestore when on Members tab or when query changes while signed in
+  // Search Members via Firestore strictly when query has >= 2 characters
   useEffect(() => {
     if (activeTab !== 'members' && !query.trim()) return;
-    if (!firebaseUser) {
+    const trimmed = query.trim();
+    if (!firebaseUser || trimmed.length < 2) {
       setMemberResults([]);
+      setIsSearchingMembers(false);
       return;
     }
 
     let cancelled = false;
     setIsSearchingMembers(true);
     const timer = setTimeout(() => {
-      searchCommunityMembers(query)
+      searchCommunityMembers(trimmed)
         .then((res) => {
           if (!cancelled) setMemberResults(res);
         })
@@ -185,7 +187,9 @@ export const SearchView: React.FC = () => {
     };
   }, [query]);
 
-  const hasQuery = query.trim().length > 0;
+  const trimmedQuery = query.trim();
+  const hasQuery = trimmedQuery.length > 0;
+  const hasValidMemberQuery = trimmedQuery.length >= 2;
   // In 'all', exclude photoless/low-popularity people unless on explicit 'actors' tab
   const actorsForAllTab = searchResults.actors.filter(
     (a) => a.hasPhoto !== false && (a.popularity === undefined || a.popularity >= 1.0)
@@ -194,7 +198,7 @@ export const SearchView: React.FC = () => {
 
   const totalMatches =
     searchResults.movies.length + searchResults.series.length + actorsForAllTab.length;
-  const displayedMembers = hasQuery ? memberResults : memberResults.length > 0 ? memberResults : communityMembers;
+  const displayedMembers = hasValidMemberQuery ? memberResults : [];
 
   const renderMemberActionButton = (member: PublicMemberSummary) => {
     const fs = getFriendshipWithUser(member.uid);
@@ -202,7 +206,10 @@ export const SearchView: React.FC = () => {
       return (
         <button
           type="button"
-          onClick={() => sendFriendRequest(member)}
+          onClick={(e) => {
+            e.stopPropagation();
+            sendFriendRequest(member);
+          }}
           className="h-9 px-3.5 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
         >
           <UserPlus className="w-3.5 h-3.5" />
@@ -224,7 +231,10 @@ export const SearchView: React.FC = () => {
       return (
         <button
           type="button"
-          onClick={() => respondToFriendRequest(fs.id, 'accepted')}
+          onClick={(e) => {
+            e.stopPropagation();
+            respondToFriendRequest(fs.id, 'accepted');
+          }}
           className="h-9 px-3.5 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
         >
           <Check className="w-3.5 h-3.5 stroke-[3]" />
@@ -245,7 +255,10 @@ export const SearchView: React.FC = () => {
     return (
       <button
         type="button"
-        onClick={() => sendFriendRequest(member)}
+        onClick={(e) => {
+          e.stopPropagation();
+          sendFriendRequest(member);
+        }}
         className="h-9 px-3.5 rounded-full bg-white/[0.08] hover:bg-[#F5C518] hover:text-black text-white text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all shrink-0"
       >
         <UserPlus className="w-3.5 h-3.5" />
@@ -371,6 +384,16 @@ export const SearchView: React.FC = () => {
               <span>Sign In or Create Account</span>
             </button>
           </div>
+        ) : !hasValidMemberQuery ? (
+          <div className="p-12 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center space-y-2">
+            <Users className="w-7 h-7 text-[#F5C518]/75 mx-auto" />
+            <p className="text-sm font-semibold text-white">
+              Search CinePulse Members Privately
+            </p>
+            <p className="text-xs text-[#9BA1A6] max-w-md mx-auto">
+              Type at least 2 characters to search CinePulse members by @username or name.
+            </p>
+          </div>
         ) : isSearchingMembers && displayedMembers.length === 0 ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {Array.from({ length: 4 }).map((_, idx) => (
@@ -390,10 +413,10 @@ export const SearchView: React.FC = () => {
           <div className="p-12 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center space-y-1.5">
             <Users className="w-7 h-7 text-white/25 mx-auto" />
             <p className="text-sm font-semibold text-white">
-              {hasQuery ? `No members matching "${query}"` : 'No other registered members found yet'}
+              No members matching &ldquo;{trimmedQuery}&rdquo;
             </p>
             <p className="text-xs text-[#9BA1A6]">
-              Invite a friend to sign up on CinePulse and they will appear right here.
+              Check the exact @username handle or invite your friend to sign up on CinePulse.
             </p>
           </div>
         ) : (
@@ -401,7 +424,16 @@ export const SearchView: React.FC = () => {
             {displayedMembers.map((member) => (
               <div
                 key={member.uid}
-                className="p-4 bg-[#0a0a0c] border border-white/[0.08] hover:border-white/[0.2] rounded-xl flex items-center justify-between gap-3 transition-colors"
+                onClick={() => openUserProfile(member.uid, member)}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    openUserProfile(member.uid, member);
+                  }
+                }}
+                className="p-4 bg-[#0a0a0c] border border-white/[0.08] hover:border-[#F5C518]/60 rounded-xl flex items-center justify-between gap-3 transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <img
@@ -413,10 +445,12 @@ export const SearchView: React.FC = () => {
                         member.displayName
                       )}&background=18181b&color=F5C518`;
                     }}
-                    className="w-12 h-12 rounded-full object-cover border border-white/[0.15] shrink-0"
+                    className="w-12 h-12 rounded-full object-cover object-[50%_18%] border border-white/[0.15] shrink-0"
                   />
                   <div className="min-w-0">
-                    <h4 className="text-sm font-bold text-white truncate">{member.displayName}</h4>
+                    <h4 className="text-sm font-bold text-white truncate hover:text-[#F5C518] transition-colors">
+                      {member.displayName}
+                    </h4>
                     <span className="text-xs font-mono text-[#F5C518] block truncate">
                       {member.handle}
                     </span>
@@ -516,7 +550,7 @@ export const SearchView: React.FC = () => {
                           const target = e.target as HTMLImageElement;
                           target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(actor.name)}&background=18181b&color=F5C518&size=185&bold=true`;
                         }}
-                        className="w-12 h-12 rounded-full object-cover object-top border border-white/[0.15] shrink-0 group-hover:border-[#F5C518] transition-colors"
+                        className="w-12 h-12 rounded-full object-cover object-[50%_18%] border border-white/[0.15] shrink-0 group-hover:border-[#F5C518] transition-colors"
                       />
                       <div className="min-w-0">
                         <span className="text-xs font-bold text-white block truncate group-hover:text-[#F5C518] transition-colors">

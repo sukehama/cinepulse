@@ -16,11 +16,45 @@
         "themeGradient": { "type": "string", "maxLength": 100 },
         "bannerGradient": { "type": "string", "maxLength": 100 },
         "favoriteIds": { "type": "array", "description": "Up to 4 favorite movie/show IDs" },
+        "topFour": { "type": "array", "description": "Up to 4 persisted Top 4 showcase metadata objects" },
         "customPosters": { "type": "object", "description": "Map of media IDs to user-selected custom poster URLs" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["uid", "displayName"]
+    },
+    "UserProfileShowcase": {
+      "title": "UserProfileShowcase",
+      "description": "Atomic Top 4 showcase document at /users/{userId}/profile/main",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "favoriteIds": { "type": "array" },
+        "topFour": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid"]
+    },
+    "ProfileLike": {
+      "title": "ProfileLike",
+      "description": "Like from another member on a user profile",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId"]
+    },
+    "AppGlobalConfig": {
+      "title": "AppGlobalConfig",
+      "description": "Sitewide feature flags and announcement banner managed by admin",
+      "type": "object",
+      "properties": {
+        "wrapped2026Enabled": { "type": "boolean" },
+        "announcementBanner": { "type": "string", "maxLength": 400 },
+        "announcementActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      }
     },
     "UserPrivate": {
       "title": "UserPrivate",
@@ -206,6 +240,18 @@
     "/users/{userId}/continueWatching/{mediaKey}": {
       "schema": "ContinueWatchingItem",
       "description": "User active in-progress movies and episodes"
+    },
+    "/users/{userId}/profile/{docId}": {
+      "schema": "UserProfileShowcase",
+      "description": "Atomic Top 4 showcase favorites mirror"
+    },
+    "/users/{userId}/likes/{likerUid}": {
+      "schema": "ProfileLike",
+      "description": "Profile likes given by community members"
+    },
+    "/appConfig/{configId}": {
+      "schema": "AppGlobalConfig",
+      "description": "Global sitewide flags and announcement banner"
     },
     "/reviews/{reviewId}": {
       "schema": "CommunityReview",

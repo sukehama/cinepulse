@@ -8,6 +8,7 @@ interface PosterCarouselProps {
   icon: React.ReactNode;
   items: MediaItem[];
   isLoading?: boolean;
+  matchMap?: Record<string, { matchPercent: number; reason: string }>;
 }
 
 export const PosterCarousel: React.FC<PosterCarouselProps> = ({
@@ -15,6 +16,7 @@ export const PosterCarousel: React.FC<PosterCarouselProps> = ({
   icon,
   items,
   isLoading = false,
+  matchMap,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [canScrollLeft, setCanScrollLeft] = useState(false);
@@ -172,11 +174,18 @@ export const PosterCarousel: React.FC<PosterCarouselProps> = ({
                   </div>
                 </div>
               ))
-            : items.map((media) => (
-                <div key={`${title}_${media.id}`} className="w-36 sm:w-44 shrink-0">
-                  <MediaCard media={media} />
-                </div>
-              ))}
+            : items.map((media) => {
+                const matchInfo = matchMap?.[media.id];
+                return (
+                  <div key={`${title}_${media.id}`} className="w-36 sm:w-44 shrink-0">
+                    <MediaCard
+                      media={media}
+                      matchPercent={matchInfo?.matchPercent}
+                      matchReason={matchInfo?.reason}
+                    />
+                  </div>
+                );
+              })}
         </div>
 
         {/* Right Edge Floating Arrow */}

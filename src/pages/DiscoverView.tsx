@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Play,
   TrendingUp,
@@ -12,14 +12,20 @@ import {
   Clock,
   X,
   CheckCircle2,
+  Sparkles,
+  Bookmark,
+  Megaphone,
+  PartyPopper,
+  Loader2,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { MediaCard } from '../components/MediaCard';
 import { PosterCarousel } from '../components/PosterCarousel';
-import { ImdbBadge, RottenTomatoesBadge } from '../components/RatingBadges';
-import { ContinueWatchingItem, MediaItem } from '../types';
+import { RatingStrip } from '../components/RatingBadges';
+import { ContinueWatchingItem, MediaItem, MediaType } from '../types';
 import { getCached, setCached } from '../lib/mediaCache';
 import { fetchDiscoverCatalogClient } from '../lib/tmdbClient';
+import { isUnreleased } from '../lib/mediaStatus';
 
 interface DiscoverFeedPayload {
   trending: MediaItem[];
@@ -43,10 +49,38 @@ export const DiscoverView: React.FC = () => {
     continueWatching,
     markContinueWatchingWatched,
     dismissContinueWatching,
+    appConfig,
+    personalizedRecommendations,
+    toggleWatchlist,
+    isInWatchlist,
+    watchlist,
+    watchHistory,
+    openUserProfile,
+    fetchFriendWatchData,
+    getCommunityUserScore,
   } = useApp();
 
-  const [filterType, setFilterType] = useState<'all' | 'continue' | 'movie' | 'tv' | 'top'>('all');
+  const [filterType, setFilterType] = useState<'all' | 'continue' | 'movie' | 'tv' | 'top' | 'party'>('all');
   const [streamingFilter, setStreamingFilter] = useState<string>('all');
+
+  // IRL Watch Party state
+  const [selectedPartyFriendUids, setSelectedPartyFriendUids] = useState<string[]>([]);
+  const [isLoadingParty, setIsLoadingParty] = useState(false);
+  const [partyFriendData, setPartyFriendData] = useState<
+    Record<
+      string,
+      {
+        watchedIds: Set<string>;
+        watchlistItems: {
+          mediaId: string;
+          title: string;
+          mediaType: MediaType;
+          posterUrl: string;
+          releaseYear: number;
+        }[];
+      }
+    >
+  >({});
 
   const cachedFeed = getCached<DiscoverFeedPayload>('discover_feed_v3');
   const [isLoadingDiscover, setIsLoadingDiscover] = useState<boolean>(!cachedFeed);
@@ -111,7 +145,10 @@ export const DiscoverView: React.FC = () => {
     ),
   ];
 
-  const spotlight = mediaList[0] || allAvailableTitles[0];
+  const spotlightRec = personalizedRecommendations[0];
+  const spotlight = spotlightRec?.media || mediaList[0] || allAvailableTitles[0];
+  const spotlightUnreleased = spotlight ? isUnreleased(spotlight) : false;
+  const spotlightInWatchlist = spotlight ? isInWatchlist(spotlight.id) : false;
   const spotlightLogoUrl =
     spotlight?.logoUrl ||
     (spotlight?.imdbId ? `https://images.metahub.space/logo/medium/${spotlight.imdbId}/img` : undefined);
@@ -119,6 +156,116 @@ export const DiscoverView: React.FC = () => {
   useEffect(() => {
     setLogoStatus(spotlightLogoUrl ? 'loading' : 'error');
   }, [spotlight?.id, spotlightLogoUrl]);
+
+  // Fetch friend watchlists & watched sets whenever Watch Party participants change
+  useEffect(() => {
+    if (filterType !== 'party' || selectedPartyFriendUids.length === 0) return;
+    let cancelled = false;
+    setIsLoadingParty(true);
+    fetchFriendWatchData(selectedPartyFriendUids)
+      .then((res) => {
+        if (!cancelled) setPartyFriendData(res);
+      })
+      .finally(() => {
+        if (!cancelled) setIsLoadingParty(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [filterType, selectedPartyFriendUids]);
+
+  const togglePartyFriend = (uid: string) => {
+    setSelectedPartyFriendUids((prev) =>
+      prev.includes(uid) ? prev.filter((id) => id !== uid) : [...prev, uid]
+    );
+  };
+
+  // Compute IRL Watch Party results (Mutual Watchlist Hits + High-Compatibility Group Picks)
+  const watchPartyResults = useMemo(() => {
+    if (selectedPartyFriendUids.length === 0) {
+      return { mutualWatchlist: [] as { media: MediaItem; count: number }[], groupPicks: [] as MediaItem[] };
+    }
+
+    const myWatchedIds = new Set<string>();
+    watchHistory.forEach((h) => myWatchedIds.add(h.mediaId));
+
+    const isWatchedByAnyone = (id: string, imdbId?: string, tmdbId?: number) => {
+      const keys = [id, imdbId, tmdbId ? String(tmdbId) : undefined].filter(Boolean) as string[];
+      if (keys.some((k) => myWatchedIds.has(k))) return true;
+      for (const uid of selectedPartyFriendUids) {
+        const fData = partyFriendData[uid];
+        if (!fData) continue;
+        if (keys.some((k) => fData.watchedIds.has(k))) return true;
+      }
+      return false;
+    };
+
+    const watchlistHitMap = new Map<string, { media: MediaItem; count: number }>();
+
+    // Include current user's watchlist first
+    watchlist.forEach((wid) => {
+      const m = allAvailableTitles.find((item) => item.id === wid || item.imdbId === wid);
+      if (m && !isWatchedByAnyone(m.id, m.imdbId, m.tmdbId)) {
+        watchlistHitMap.set(m.id, { media: m, count: 1 });
+      }
+    });
+
+    // Count selected friends' watchlists
+    selectedPartyFriendUids.forEach((uid) => {
+      const fData = partyFriendData[uid];
+      if (!fData) return;
+      const seenForFriend = new Set<string>();
+      fData.watchlistItems.forEach((wItem) => {
+        const existingMedia = allAvailableTitles.find(
+          (m) => m.id === wItem.mediaId || m.imdbId === wItem.mediaId
+        );
+        const mediaObj: MediaItem = existingMedia || {
+          id: wItem.mediaId,
+          tmdbId: /^\d+$/.test(wItem.mediaId) ? Number(wItem.mediaId) : 0,
+          title: wItem.title,
+          mediaType: wItem.mediaType,
+          releaseYear: wItem.releaseYear || 2024,
+          runtimeMinutes: wItem.mediaType === 'tv' ? 45 : 115,
+          genres: ['Cinema'],
+          director: '',
+          overview: '',
+          posterUrl: wItem.posterUrl,
+          backdropUrl: wItem.posterUrl,
+          rating: 0,
+          voteCount: 0,
+          trailerYoutubeId: '',
+          streamingPlatforms: [],
+          cast: [],
+        };
+        if (isWatchedByAnyone(mediaObj.id, mediaObj.imdbId, mediaObj.tmdbId)) return;
+        if (seenForFriend.has(mediaObj.id)) return;
+        seenForFriend.add(mediaObj.id);
+        const prev = watchlistHitMap.get(mediaObj.id);
+        watchlistHitMap.set(mediaObj.id, {
+          media: prev?.media || mediaObj,
+          count: (prev?.count || 0) + 1,
+        });
+      });
+    });
+
+    const mutualWatchlist = Array.from(watchlistHitMap.values())
+      .filter((entry) => entry.count >= 2)
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 10);
+
+    const mutualIds = new Set(mutualWatchlist.map((m) => m.media.id));
+    const groupPicks = allAvailableTitles
+      .filter(
+        (m) =>
+          !mutualIds.has(m.id) &&
+          !isWatchedByAnyone(m.id, m.imdbId, m.tmdbId) &&
+          (m.imdbRating || m.rating) >= 6.8
+      )
+      .sort((a, b) => (b.imdbRating || b.rating) - (a.imdbRating || a.rating))
+      .slice(0, 10);
+
+    return { mutualWatchlist, groupPicks };
+  }, [selectedPartyFriendUids, partyFriendData, watchHistory, watchlist, allAvailableTitles]);
 
   const filteredMedia = allAvailableTitles.filter((item) => {
     if (filterType === 'movie' && item.mediaType !== 'movie') return false;
@@ -146,6 +293,15 @@ export const DiscoverView: React.FC = () => {
       ? discoveredSections.trending.slice(0, 16)
       : allAvailableTitles.slice(0, 12);
 
+  const recommendedRail = personalizedRecommendations.slice(0, 16);
+  const recommendedMatchMap = useMemo(() => {
+    const map: Record<string, { matchPercent: number; reason: string }> = {};
+    recommendedRail.forEach((rec) => {
+      map[rec.media.id] = { matchPercent: rec.matchPercent, reason: rec.reason };
+    });
+    return map;
+  }, [recommendedRail]);
+
   const topRatedRail = allAvailableTitles
     .filter((m) => (m.imdbRating || m.rating) >= 8.7)
     .slice(0, 16);
@@ -155,92 +311,23 @@ export const DiscoverView: React.FC = () => {
     .slice(0, 16);
 
   return (
-    <div className="space-y-12 view-enter">
+    <div className="space-y-10 view-enter">
       {/* ============================================================== */}
-      {/* CINEMATIC HERO SPOTLIGHT */}
+      {/* SITEWIDE ADMIN ANNOUNCEMENT BANNER */}
       {/* ============================================================== */}
-      {spotlight && (
-        <section className="relative w-full overflow-hidden bg-[#0a0a0c] border border-white/[0.08]">
-          <div className="relative min-h-[340px] sm:min-h-0 sm:aspect-[21/9] w-full overflow-hidden flex flex-col justify-end">
-            <img
-              src={spotlight.backdropUrl || spotlight.posterUrl}
-              alt={spotlight.title}
-              referrerPolicy="no-referrer"
-              decoding="async"
-              className="absolute inset-0 w-full h-full object-cover object-center brightness-75"
-            />
-            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/80 to-black/25 sm:via-[#000000]/60 sm:to-transparent" />
-            <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#000000]/95 via-[#000000]/50 to-transparent" />
-
-            <div className="relative z-10 p-4 sm:p-10 max-w-2xl">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] sm:text-xs font-semibold mb-2 sm:mb-3 text-[#9BA1A6]">
-                <span className="text-[#F5C518] tracking-widest uppercase font-black text-[10px] sm:text-[11px]">
-                  Featured Spotlight
-                </span>
-                <span aria-hidden="true" className="text-white/30">·</span>
-                <ImdbBadge score={spotlight.imdbRating || spotlight.rating} size="xs" />
-                {spotlight.rottenTomatoes && (
-                  <>
-                    <span aria-hidden="true" className="text-white/30">·</span>
-                    <RottenTomatoesBadge score={spotlight.rottenTomatoes} size="xs" />
-                  </>
-                )}
-                <span aria-hidden="true" className="text-white/30">·</span>
-                <span className="font-mono">{spotlight.releaseYear}</span>
-                <span aria-hidden="true" className="hidden sm:inline text-white/30">·</span>
-                <span className="hidden sm:inline">{spotlight.genres.slice(0, 2).join(', ')}</span>
-              </div>
-
-              {/* Stylized Title Logo ONLY when loaded; Plain-text <h1> ONLY as fallback */}
-              <div className="mb-2.5 sm:mb-3 min-h-[40px] sm:min-h-[48px] flex items-center">
-                {spotlightLogoUrl && logoStatus !== 'error' && (
-                  <img
-                    src={spotlightLogoUrl}
-                    alt={spotlight.title}
-                    onLoad={() => setLogoStatus('loaded')}
-                    onError={() => setLogoStatus('error')}
-                    className={`max-h-12 sm:max-h-20 max-w-[230px] sm:max-w-[300px] object-contain drop-shadow-2xl transition-opacity duration-200 ${
-                      logoStatus === 'loaded' ? 'opacity-100' : 'opacity-0 absolute pointer-events-none'
-                    }`}
-                  />
-                )}
-                {logoStatus === 'error' && (
-                  <h1 className="text-2xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-tight">
-                    {spotlight.title}
-                  </h1>
-                )}
-              </div>
-
-              <p className="text-xs sm:text-sm text-[#9BA1A6] line-clamp-2 leading-relaxed mb-4 sm:mb-6 max-w-xl">
-                {spotlight.overview}
-              </p>
-
-              <div className="grid grid-cols-2 sm:flex sm:items-center gap-2.5 sm:gap-3">
-                <button
-                  onClick={() => openMediaDetail(spotlight)}
-                  className="h-10 sm:h-11 px-3 sm:px-7 bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95 shadow-lg shadow-amber-500/10 whitespace-nowrap"
-                >
-                  <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
-                  <span className="sm:hidden">View Details</span>
-                  <span className="hidden sm:inline">View Details &amp; Cast</span>
-                </button>
-
-                <button
-                  onClick={() => openLogModal(spotlight)}
-                  className="h-10 sm:h-11 px-3 sm:px-6 bg-[#0a0a0c]/85 hover:bg-white/[0.08] text-white font-semibold text-xs sm:text-sm border border-white/[0.15] backdrop-blur-md flex items-center justify-center gap-1.5 sm:gap-2 transition-colors whitespace-nowrap active:scale-95"
-                >
-                  <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] text-[#F5C518] shrink-0" />
-                  <span className="sm:hidden">Log</span>
-                  <span className="hidden sm:inline">Log Watched</span>
-                </button>
-              </div>
-            </div>
+      {appConfig.announcementActive && appConfig.announcementBanner?.trim() && (
+        <div className="px-4 py-3 rounded-2xl bg-gradient-to-r from-[#F5C518]/18 via-[#F5C518]/10 to-black border border-[#F5C518]/40 flex items-center gap-3 shadow-lg">
+          <div className="w-8 h-8 rounded-xl bg-[#F5C518] text-black flex items-center justify-center shrink-0">
+            <Megaphone className="w-4 h-4 stroke-[2.5]" />
           </div>
-        </section>
+          <p className="text-xs sm:text-sm font-semibold text-white leading-snug">
+            {appConfig.announcementBanner}
+          </p>
+        </div>
       )}
 
       {/* ============================================================== */}
-      {/* CONTINUE WATCHING (IN-PROGRESS STREMIO / MANUAL SHELF) */}
+      {/* CONTINUE WATCHING (ABOVE HERO SPOTLIGHT WHEN ACTIVE) */}
       {/* ============================================================== */}
       {continueWatching.length > 0 && (
         <section className="space-y-4">
@@ -279,7 +366,14 @@ export const DiscoverView: React.FC = () => {
                 >
                   <div className="relative aspect-video w-full bg-neutral-950 overflow-hidden">
                     <img
-                      src={item.backdropUrl || resolvePosterUrl(item.mediaId, item.posterUrl, { imdbId: item.imdbId, tmdbId: item.tmdbId, mediaType: item.mediaType })}
+                      src={
+                        item.backdropUrl ||
+                        resolvePosterUrl(item.mediaId, item.posterUrl, {
+                          imdbId: item.imdbId,
+                          tmdbId: item.tmdbId,
+                          mediaType: item.mediaType,
+                        })
+                      }
                       alt={item.title}
                       referrerPolicy="no-referrer"
                       loading="lazy"
@@ -353,6 +447,145 @@ export const DiscoverView: React.FC = () => {
           </div>
         </section>
       )}
+
+      {/* ============================================================== */}
+      {/* FULL-BLEED PERSONALIZED HERO SPOTLIGHT */}
+      {/* ============================================================== */}
+      {spotlight && (
+        <section className="relative w-full overflow-hidden bg-[#0a0a0c] border border-white/[0.08] rounded-2xl">
+          <div className="relative min-h-[360px] sm:min-h-0 sm:aspect-[21/9] w-full overflow-hidden flex flex-col justify-end">
+            <img
+              src={spotlight.backdropUrl || spotlight.posterUrl}
+              alt={spotlight.title}
+              referrerPolicy="no-referrer"
+              decoding="async"
+              className="absolute inset-0 w-full h-full object-cover object-center brightness-75"
+            />
+            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/75 to-black/25 sm:via-[#000000]/55 sm:to-transparent" />
+            <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#000000]/95 via-[#000000]/50 to-transparent" />
+
+            {/* Top-Left Frosted-Glass Match Pill */}
+            <div className="absolute top-4 left-4 sm:top-6 sm:left-10 z-10 flex flex-wrap items-center gap-2">
+              {spotlightRec && (
+                <span className="px-3 py-1 rounded-full bg-black/65 backdrop-blur-md border border-[#F5C518]/50 text-[#F5C518] text-xs font-mono font-black tracking-tight shadow-xl inline-flex items-center gap-1.5">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{spotlightRec.matchPercent}% Match</span>
+                </span>
+              )}
+              {spotlightRec?.reason && (
+                <span className="px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-zinc-400 text-[11px] font-medium">
+                  {spotlightRec.reason}
+                </span>
+              )}
+            </div>
+
+            <div className="relative z-10 p-4 sm:p-10 max-w-2xl">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] sm:text-xs font-semibold mb-2 sm:mb-3 text-[#9BA1A6]">
+                <RatingStrip
+                  media={{
+                    releaseDate: spotlight.releaseDate,
+                    releaseYear: spotlight.releaseYear,
+                    voteCount: spotlight.voteCount,
+                    status: spotlight.status,
+                    imdbRating: spotlight.imdbRating || (spotlight.rating > 0 ? spotlight.rating : undefined),
+                    rottenTomatoes: spotlight.rottenTomatoes,
+                    userScore: getCommunityUserScore(spotlight),
+                  }}
+                  size="xs"
+                />
+                <span aria-hidden="true" className="text-white/30">·</span>
+                <span className="font-mono text-white/90">{spotlight.releaseYear}</span>
+                {spotlight.genres.slice(0, 3).map((g) => (
+                  <span
+                    key={g}
+                    className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-white/[0.08] border border-white/[0.12] text-[10px] font-semibold text-white/85"
+                  >
+                    {g}
+                  </span>
+                ))}
+              </div>
+
+              {/* Stylized Title Logo ONLY when loaded; Plain-text <h1> ONLY as fallback */}
+              <div className="mb-2.5 sm:mb-3 min-h-[40px] sm:min-h-[48px] flex items-center">
+                {spotlightLogoUrl && logoStatus !== 'error' && (
+                  <img
+                    src={spotlightLogoUrl}
+                    alt={spotlight.title}
+                    onLoad={() => setLogoStatus('loaded')}
+                    onError={() => setLogoStatus('error')}
+                    className={`max-h-12 sm:max-h-20 max-w-[230px] sm:max-w-[300px] object-contain drop-shadow-2xl transition-opacity duration-200 ${
+                      logoStatus === 'loaded' ? 'opacity-100' : 'opacity-0 absolute pointer-events-none'
+                    }`}
+                  />
+                )}
+                {logoStatus === 'error' && (
+                  <h1 className="text-2xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-tight">
+                    {spotlight.title}
+                  </h1>
+                )}
+              </div>
+
+              <p className="text-xs sm:text-sm text-[#cbd5e1] line-clamp-2 leading-relaxed mb-4 sm:mb-6 max-w-xl">
+                {spotlight.overview}
+              </p>
+
+              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+                <button
+                  onClick={() => openMediaDetail(spotlight)}
+                  className="h-11 px-4 sm:px-7 rounded-xl bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95 shadow-lg shadow-amber-500/15 whitespace-nowrap"
+                >
+                  <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
+                  <span>Details</span>
+                </button>
+
+                <button
+                  onClick={() => toggleWatchlist(spotlight.id)}
+                  className={`h-11 px-4 sm:px-5 rounded-xl border backdrop-blur-md text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-95 ${
+                    spotlightInWatchlist
+                      ? 'bg-[#F5C518]/20 border-[#F5C518] text-[#F5C518]'
+                      : 'bg-black/75 hover:bg-white/[0.1] border-white/[0.18] text-white'
+                  }`}
+                >
+                  <Bookmark className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${spotlightInWatchlist ? 'fill-current' : ''}`} />
+                  <span>
+                    {spotlightUnreleased
+                      ? spotlightInWatchlist
+                        ? 'Notify On Release ✓'
+                        : '+ Watchlist / Notify Me'
+                      : spotlightInWatchlist
+                      ? 'Watchlisted'
+                      : '+ Watchlist'}
+                  </span>
+                </button>
+
+                {!spotlightUnreleased && (
+                  <button
+                    onClick={() => openLogModal(spotlight)}
+                    className="h-11 px-4 sm:px-5 rounded-xl bg-black/75 hover:bg-white/[0.1] text-white font-semibold text-xs sm:text-sm border border-white/[0.18] backdrop-blur-md flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap active:scale-95"
+                  >
+                    <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] text-[#F5C518] shrink-0" />
+                    <span>Log</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ============================================================== */}
+      {/* PERSONALIZED "RECOMMENDED FOR YOU" CAROUSEL */}
+      {/* ============================================================== */}
+      {recommendedRail.length > 0 && (
+        <PosterCarousel
+          title="Recommended For You"
+          icon={<Sparkles className="w-4 h-4 text-[#F5C518]" />}
+          items={recommendedRail.map((r) => r.media)}
+          matchMap={recommendedMatchMap}
+        />
+      )}
+
+      {/* Continue Watching rendered above Hero Spotlight */}
 
       {/* ============================================================== */}
       {/* DESKTOP-FIRST HORIZONTAL CAROUSELS */}
@@ -444,14 +677,31 @@ export const DiscoverView: React.FC = () => {
                   className="w-14 aspect-[2/3] object-cover rounded border border-white/10 shrink-0"
                 />
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex items-center gap-2">
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      const friendSeed = acceptedFriends.find((f) => f.uid === act.friendId);
+                      openUserProfile(act.friendId, friendSeed || {
+                        uid: act.friendId,
+                        displayName: act.friendName,
+                        handle: act.friendHandle || `@${act.friendName.toLowerCase().replace(/[^a-z0-9]+/g, '')}`,
+                        photoURL: act.friendAvatar,
+                        bio: '',
+                        favoriteIds: [],
+                      });
+                    }}
+                    className="flex items-center gap-2 hover:opacity-85 cursor-pointer"
+                    title={`View ${act.friendName}'s profile`}
+                  >
                     <img
                       src={act.friendAvatar}
                       alt={act.friendName}
                       referrerPolicy="no-referrer"
-                      className="w-5 h-5 rounded-full object-cover border border-white/15 shrink-0"
+                      className="w-5 h-5 rounded-full object-cover object-[50%_18%] border border-white/15 shrink-0"
                     />
-                    <span className="text-xs font-bold text-white truncate">{act.friendName}</span>
+                    <span className="text-xs font-bold text-white truncate hover:text-[#F5C518] transition-colors">
+                      {act.friendName}
+                    </span>
                   </div>
                   <h4 className="text-xs font-semibold text-[#F5C518] truncate group-hover:underline">
                     {act.mediaTitle}
@@ -509,6 +759,8 @@ export const DiscoverView: React.FC = () => {
             <p className="text-xs text-[#9BA1A6] mt-0.5">
               {filterType === 'continue'
                 ? `${continueWatching.length} in-progress titles`
+                : filterType === 'party'
+                ? 'Select friends watching together to find unwatched mutual picks'
                 : `${filteredMedia.length} titles ready to track`}
             </p>
           </div>
@@ -523,55 +775,192 @@ export const DiscoverView: React.FC = () => {
                 { key: 'movie', label: 'Movies' },
                 { key: 'tv', label: 'TV Series' },
                 { key: 'top', label: 'Top Rated (8.7+)' },
+                { key: 'party', label: 'IRL Watch Party' },
               ] as const
             ).map((tab) => (
               <button
                 key={tab.key}
                 onClick={() => setFilterType(tab.key)}
-                className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                   filterType === tab.key
                     ? 'bg-[#F5C518] text-black font-black'
                     : 'text-[#9BA1A6] hover:text-white'
                 }`}
               >
-                {tab.label}
+                {tab.key === 'party' && <PartyPopper className="w-3.5 h-3.5" />}
+                <span>{tab.label}</span>
               </button>
             ))}
           </div>
         </div>
 
-        {/* Streaming Filter Strip */}
-        <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-          <span className="text-xs font-semibold text-[#9BA1A6] mr-1 shrink-0 flex items-center gap-1">
-            <Filter className="w-3.5 h-3.5" />
-            <span>Platform:</span>
-          </span>
-          <button
-            onClick={() => setStreamingFilter('all')}
-            className={`px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-              streamingFilter === 'all'
-                ? 'bg-white text-black font-bold'
-                : 'text-[#9BA1A6] hover:text-white bg-[#0a0a0c] border border-white/[0.08]'
-            }`}
-          >
-            All Platforms
-          </button>
-          {streamingServices.map((service) => (
+        {/* Streaming Filter Strip (hidden on IRL Watch Party & Continue tabs) */}
+        {filterType !== 'party' && filterType !== 'continue' && (
+          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+            <span className="text-xs font-semibold text-[#9BA1A6] mr-1 shrink-0 flex items-center gap-1">
+              <Filter className="w-3.5 h-3.5" />
+              <span>Platform:</span>
+            </span>
             <button
-              key={service}
-              onClick={() => setStreamingFilter(service)}
+              onClick={() => setStreamingFilter('all')}
               className={`px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
-                streamingFilter === service
-                  ? 'bg-[#F5C518] text-black font-bold'
+                streamingFilter === 'all'
+                  ? 'bg-white text-black font-bold'
                   : 'text-[#9BA1A6] hover:text-white bg-[#0a0a0c] border border-white/[0.08]'
               }`}
             >
-              {service}
+              All Platforms
             </button>
-          ))}
-        </div>
+            {streamingServices.map((service) => (
+              <button
+                key={service}
+                onClick={() => setStreamingFilter(service)}
+                className={`px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                  streamingFilter === service
+                    ? 'bg-[#F5C518] text-black font-bold'
+                    : 'text-[#9BA1A6] hover:text-white bg-[#0a0a0c] border border-white/[0.08]'
+                }`}
+              >
+                {service}
+              </button>
+            ))}
+          </div>
+        )}
 
-        {filterType === 'continue' ? (
+        {filterType === 'party' ? (
+          !firebaseUser ? (
+            <div className="p-8 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center space-y-3">
+              <PartyPopper className="w-8 h-8 text-[#F5C518] mx-auto" />
+              <h3 className="text-base font-bold text-white">Sign in to host an IRL Watch Party</h3>
+              <p className="text-xs text-[#9BA1A6] max-w-md mx-auto">
+                Cross-reference watchlists and watched history with your CinePulse friends so nobody has already seen the pick.
+              </p>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="px-5 py-2.5 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider"
+              >
+                Sign In
+              </button>
+            </div>
+          ) : acceptedFriends.length === 0 ? (
+            <div className="p-8 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center space-y-3">
+              <Users className="w-8 h-8 text-[#F5C518] mx-auto" />
+              <h3 className="text-base font-bold text-white">Add friends to start a Watch Party</h3>
+              <p className="text-xs text-[#9BA1A6] max-w-md mx-auto">
+                Search CinePulse members by @username to connect, then select who’s in the room tonight.
+              </p>
+              <button
+                type="button"
+                onClick={() => setCurrentView('search')}
+                className="px-5 py-2.5 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider"
+              >
+                Find Friends
+              </button>
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Friend Toggle Chips */}
+              <div className="p-4 bg-[#0a0a0c] border border-white/[0.1] rounded-2xl space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-black uppercase tracking-wider text-white">
+                    Who’s watching tonight? ({selectedPartyFriendUids.length} selected)
+                  </span>
+                  {selectedPartyFriendUids.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedPartyFriendUids([])}
+                      className="text-[11px] font-bold text-[#9BA1A6] hover:text-white"
+                    >
+                      Clear all
+                    </button>
+                  )}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {acceptedFriends.map((fr) => {
+                    const isSelected = selectedPartyFriendUids.includes(fr.uid);
+                    return (
+                      <button
+                        key={fr.uid}
+                        type="button"
+                        onClick={() => togglePartyFriend(fr.uid)}
+                        className={`h-10 pl-1.5 pr-3.5 rounded-full border flex items-center gap-2 text-xs font-bold transition-all active:scale-95 ${
+                          isSelected
+                            ? 'bg-[#F5C518] border-[#F5C518] text-black shadow-md shadow-amber-500/20'
+                            : 'bg-black border-white/[0.14] text-white hover:border-[#F5C518]/60'
+                        }`}
+                      >
+                        <img
+                          src={fr.photoURL}
+                          alt={fr.displayName}
+                          referrerPolicy="no-referrer"
+                          className="w-7 h-7 rounded-full object-cover object-[50%_18%] shrink-0"
+                        />
+                        <span>{fr.displayName}</span>
+                        {isSelected && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {selectedPartyFriendUids.length === 0 ? (
+                <div className="p-8 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center text-xs text-[#9BA1A6]">
+                  Tap one or more friends above to generate Mutual Watchlist Hits and Unwatched Group Picks.
+                </div>
+              ) : isLoadingParty ? (
+                <div className="p-10 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl flex flex-col items-center gap-2 text-xs text-[#9BA1A6]">
+                  <Loader2 className="w-5 h-5 text-[#F5C518] animate-spin" />
+                  <span>Comparing watchlists &amp; diary history across {selectedPartyFriendUids.length + 1} viewers...</span>
+                </div>
+              ) : (
+                <div className="space-y-8">
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Sparkles className="w-4 h-4 text-[#F5C518]" />
+                      <h3 className="text-sm font-black uppercase tracking-wider text-white">
+                        Mutual Watchlist Hits ({watchPartyResults.mutualWatchlist.length})
+                      </h3>
+                    </div>
+                    {watchPartyResults.mutualWatchlist.length === 0 ? (
+                      <p className="text-xs text-[#9BA1A6] p-4 bg-[#0a0a0c] border border-white/[0.08] rounded-xl">
+                        No overlapping watchlist titles unwatched by everyone yet — check the Group Picks below!
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                        {watchPartyResults.mutualWatchlist.map(({ media, count }) => (
+                          <MediaCard
+                            key={`party_mutual_${media.id}`}
+                            media={media}
+                            matchReason={`On ${count} watchlists · Unwatched by all`}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-3">
+                    <div className="flex items-center gap-2">
+                      <Award className="w-4 h-4 text-[#F5C518]" />
+                      <h3 className="text-sm font-black uppercase tracking-wider text-white">
+                        High-Compatibility Group Picks ({watchPartyResults.groupPicks.length})
+                      </h3>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4">
+                      {watchPartyResults.groupPicks.map((media) => (
+                        <MediaCard
+                          key={`party_pick_${media.id}`}
+                          media={media}
+                          matchReason="Unwatched by everyone tonight"
+                        />
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )
+        ) : filterType === 'continue' ? (
           continueWatching.length === 0 ? (
             <div className="p-10 bg-[#0a0a0c] border border-white/[0.08] rounded-xl text-center">
               <p className="text-sm font-semibold text-white">No titles in progress</p>

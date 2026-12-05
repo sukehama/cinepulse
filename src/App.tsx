@@ -15,6 +15,9 @@ import { SettingsModal } from './components/SettingsModal';
 import { ProfileShowcaseModal } from './components/ProfileShowcaseModal';
 import { ThemeSelectorModal } from './components/ThemeSelectorModal';
 import { AuthModal } from './components/AuthModal';
+import { UserProfileModal } from './components/UserProfileModal';
+import { AdminPanelModal } from './components/AdminPanelModal';
+import { Wrapped2026Modal } from './components/Wrapped2026Modal';
 
 const AppContent: React.FC = () => {
   const { currentView, currentUser } = useApp();
@@ -51,6 +54,9 @@ const AppContent: React.FC = () => {
       <ProfileShowcaseModal />
       <ThemeSelectorModal />
       <AuthModal />
+      <UserProfileModal />
+      <AdminPanelModal />
+      <Wrapped2026Modal />
     </div>
   );
 };

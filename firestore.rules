@@ -14,6 +14,12 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email == 'rogerstold@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-\\.:]+$');
     }
@@ -28,7 +34,7 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName']) &&
-             data.keys().hasOnly(['uid', 'displayName', 'displayNameLower', 'handle', 'handleLower', 'photoURL', 'bannerUrl', 'bio', 'themeGradient', 'bannerGradient', 'favoriteIds', 'customPosters', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly(['uid', 'displayName', 'displayNameLower', 'handle', 'handleLower', 'photoURL', 'bannerUrl', 'bio', 'themeGradient', 'bannerGradient', 'favoriteIds', 'topFour', 'customPosters', 'createdAt', 'updatedAt']) &&
              data.uid is string && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() <= 100 &&
              (!('displayNameLower' in data) || (data.displayNameLower is string && data.displayNameLower.size() <= 100)) &&
@@ -40,12 +46,14 @@ service cloud.firestore {
              (!('themeGradient' in data) || (data.themeGradient is string && data.themeGradient.size() <= 100)) &&
              (!('bannerGradient' in data) || (data.bannerGradient is string && data.bannerGradient.size() <= 100)) &&
              (!('favoriteIds' in data) || (data.favoriteIds is list && data.favoriteIds.size() <= 10)) &&
+             (!('topFour' in data) || (data.topFour is list && data.topFour.size() <= 4)) &&
              (!('customPosters' in data) || (data.customPosters is map && data.customPosters.size() <= 200));
     }
 
-    function isValidHistoryItem(data) {
+    function isValidHistoryItem(data, userId) {
       return data.keys().hasAll(['userId', 'mediaId', 'title', 'type']) &&
-             data.userId == request.auth.uid &&
+             data.userId == userId &&
+             (isOwner(userId) || (request.auth == null && data.source == 'stremio')) &&
              data.userId is string && data.userId.size() <= 128 &&
              data.mediaId is string && data.mediaId.size() <= 128 &&
              data.title is string && data.title.size() <= 300 &&
@@ -60,9 +68,9 @@ service cloud.firestore {
              (!('poster' in data) || (data.poster is string && data.poster.size() <= 1000));
     }
 
-    function isValidWatchlistItem(data) {
+    function isValidWatchlistItem(data, userId) {
       return data.keys().hasAll(['mediaId', 'userId', 'title']) &&
-             data.userId == request.auth.uid &&
+             data.userId == userId &&
              data.mediaId is string && data.mediaId.size() <= 128 &&
              data.title is string && data.title.size() <= 300 &&
              (!('type' in data) || (data.type == 'movie' || data.type == 'series' || data.type == 'tv')) &&
@@ -116,13 +124,14 @@ service cloud.firestore {
              (!('recipientHandle' in data) || (data.recipientHandle is string && data.recipientHandle.size() <= 64)) &&
              (!('requesterAvatar' in data) || (data.requesterAvatar is string && data.requesterAvatar.size() <= 1000)) &&
              (!('recipientAvatar' in data) || (data.recipientAvatar is string && data.recipientAvatar.size() <= 1000)) &&
-              data.status in ['pending', 'accepted', 'declined'];
+             data.status in ['pending', 'accepted', 'declined'];
     }
 
-    function isValidContinueWatchingItem(data) {
+    function isValidContinueWatchingItem(data, userId) {
       return data.keys().hasAll(['userId', 'mediaId', 'title', 'mediaType', 'progressPercent', 'updatedAt']) &&
              data.keys().hasOnly(['id', 'userId', 'mediaId', 'imdbId', 'tmdbId', 'title', 'mediaType', 'posterUrl', 'backdropUrl', 'releaseYear', 'seasonNumber', 'episodeNumber', 'episodeTitle', 'progressPercent', 'elapsedMinutes', 'totalMinutes', 'remainingMinutes', 'source', 'updatedAt']) &&
-             data.userId == request.auth.uid &&
+             data.userId == userId &&
+             (isOwner(userId) || (request.auth == null && data.source == 'stremio')) &&
              data.userId is string && data.userId.size() <= 128 &&
              data.mediaId is string && data.mediaId.size() > 0 && data.mediaId.size() <= 128 &&
              data.title is string && data.title.size() > 0 && data.title.size() <= 300 &&
@@ -153,15 +162,34 @@ service cloud.firestore {
         allow read, write: if isOwner(userId) && isValidId(docId);
       }
 
+      match /profile/{docId} {
+        allow read: if isSignedIn();
+        allow create, update: if isOwner(userId) &&
+                                 isValidId(docId) &&
+                                 incoming().uid == userId &&
+                                 (!('favoriteIds' in incoming()) || (incoming().favoriteIds is list && incoming().favoriteIds.size() <= 4)) &&
+                                 (!('topFour' in incoming()) || (incoming().topFour is list && incoming().topFour.size() <= 4));
+        allow delete: if isOwner(userId);
+      }
+
+      match /likes/{likerUid} {
+        allow read: if isSignedIn();
+        allow create, update: if isSignedIn() &&
+                                 request.auth.uid == likerUid &&
+                                 isValidId(likerUid) &&
+                                 incoming().userId == likerUid;
+        allow delete: if isSignedIn() && request.auth.uid == likerUid;
+      }
+
       match /history/{entryId} {
         allow read: if isSignedIn();
-        allow create, update: if isOwner(userId) && isValidId(entryId) && isValidHistoryItem(incoming());
+        allow create, update: if (isOwner(userId) || request.auth == null) && isValidId(entryId) && isValidHistoryItem(incoming(), userId);
         allow delete: if isOwner(userId);
       }
 
       match /watchlist/{mediaId} {
         allow read: if isSignedIn();
-        allow create, update: if isOwner(userId) && isValidId(mediaId) && isValidWatchlistItem(incoming());
+        allow create, update: if isOwner(userId) && isValidId(mediaId) && isValidWatchlistItem(incoming(), userId);
         allow delete: if isOwner(userId);
       }
 
@@ -172,16 +200,22 @@ service cloud.firestore {
       }
 
       match /continueWatching/{mediaKey} {
-        allow read: if isOwner(userId);
-        allow create, update: if isOwner(userId) && isValidId(mediaKey) && isValidContinueWatchingItem(incoming());
-        allow delete: if isOwner(userId);
+        allow read: if isOwner(userId) || request.auth == null;
+        allow create, update: if (isOwner(userId) || request.auth == null) && isValidId(mediaKey) && isValidContinueWatchingItem(incoming(), userId);
+        allow delete: if isOwner(userId) || (request.auth == null && existing().source == 'stremio');
       }
+    }
+
+    match /appConfig/{configId} {
+      allow read: if true;
+      allow create, update, delete: if isAdmin() && isValidId(configId);
     }
 
     match /reviews/{reviewId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && isValidId(reviewId) && isValidReview(incoming());
-      allow update, delete: if isSignedIn() && existing().userId == request.auth.uid;
+      allow update: if isSignedIn() && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 
     match /activities/{activityId} {

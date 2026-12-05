@@ -54,6 +54,20 @@ export interface PosterVariant {
   language?: string | null;
 }
 
+export interface WatchProvider {
+  providerId: number;
+  providerName: string;
+  logoUrl: string;
+}
+
+export interface WatchProvidersData {
+  link?: string;
+  region?: string;
+  flatrate: WatchProvider[];
+  rent: WatchProvider[];
+  buy: WatchProvider[];
+}
+
 export interface MediaItem {
   id: string;
   tmdbId: number;
@@ -77,8 +91,10 @@ export interface MediaItem {
   rottenTomatoes?: number; // e.g. 92 (%)
   rottenTomatoesAudience?: number; // e.g. 95 (%)
   metacritic?: number; // e.g. 79
+  userScore?: number; // CinePulse 0-5 star average
   trailerYoutubeId: string;
   streamingPlatforms: string[];
+  watchProviders?: WatchProvidersData;
   cast: CastMember[];
   seasonsCount?: number;
   episodesCount?: number;
@@ -86,6 +102,7 @@ export interface MediaItem {
   seasons?: SeasonSummary[];
   alternatePosters?: PosterVariant[];
   dataSource?: 'tmdb' | 'demo';
+  status?: string;
   hydrated?: boolean;
 }
 
@@ -187,6 +204,16 @@ export interface CommunityReview {
   likes: number;
 }
 
+export interface TopFourItem {
+  id: string;
+  imdbId?: string;
+  tmdbId?: number;
+  title: string;
+  mediaType: MediaType;
+  posterUrl: string;
+  releaseYear: number;
+}
+
 export interface UserProfile {
   id: string;
   name: string;
@@ -202,6 +229,7 @@ export interface UserProfile {
     to: string;
   };
   favoriteFourIds: string[]; // 4 media IDs
+  topFour?: TopFourItem[];
   customPosters?: Record<string, string>;
   customLists?: CustomList[];
   stats: {
@@ -219,6 +247,42 @@ export interface PublicMemberSummary {
   photoURL: string;
   bio: string;
   favoriteIds: string[];
+  topFour?: TopFourItem[];
+}
+
+export interface MemberFullProfile {
+  uid: string;
+  displayName: string;
+  handle: string;
+  photoURL: string;
+  bannerUrl?: string;
+  bio: string;
+  favoriteIds: string[];
+  topFour: TopFourItem[];
+  recentHistory: WatchHistoryEntry[];
+  allHistory: WatchHistoryEntry[];
+  watchlistIds: string[];
+  likesCount: number;
+  viewerLiked: boolean;
+  stats: {
+    totalFilms: number;
+    totalShows: number;
+    totalHours: number;
+    averageRating: number;
+  };
+}
+
+export interface AppGlobalConfig {
+  wrapped2026Enabled: boolean;
+  announcementBanner: string;
+  announcementActive: boolean;
+  updatedAt?: string;
+}
+
+export interface PersonalizedRecommendation {
+  media: MediaItem;
+  matchPercent: number;
+  reason: string;
 }
 
 export type FriendshipStatus = 'pending' | 'accepted' | 'declined';

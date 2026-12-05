@@ -120,7 +120,7 @@ export const ActorProfileModal: React.FC = () => {
   ];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 md:p-6 overflow-y-auto bg-black/90 backdrop-blur-xl animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center sm:p-4 md:p-6 overflow-y-auto bg-black/90 backdrop-blur-xl animate-in fade-in duration-150">
       <div className="relative w-full sm:max-w-4xl max-h-[92vh] overflow-y-auto bg-[#0A0A0C] border-t sm:border border-white/[0.12] rounded-t-3xl sm:rounded-2xl shadow-2xl no-scrollbar">
         {/* Sticky Minimal Header */}
         <div className="sticky top-0 z-30 h-14 px-5 sm:px-7 flex items-center justify-between gap-3 bg-[#0A0A0C]/90 backdrop-blur-xl border-b border-white/[0.08]">
@@ -161,7 +161,7 @@ export const ActorProfileModal: React.FC = () => {
                       selectedActor.name
                     )}&background=18181b&color=F5C518&size=512&bold=true`;
                   }}
-                  className="w-full h-full rounded-full object-cover object-top bg-black border-2 border-[#0A0A0C]"
+                  className="w-full h-full rounded-full object-cover object-[50%_18%] bg-black border-2 border-[#0A0A0C]"
                 />
               </div>
             </div>
@@ -340,10 +340,12 @@ export const ActorProfileModal: React.FC = () => {
                           <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-md border border-white/15 text-[9px] font-black uppercase tracking-wider text-white/90">
                             {role.mediaType === 'tv' ? 'SERIES' : 'FILM'}
                           </span>
-                          <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-md border border-white/15 inline-flex items-center gap-0.5 text-[10px] font-mono font-bold text-[#F5C518]">
-                            <Star className="w-2.5 h-2.5 fill-current" />
-                            <span>{role.rating.toFixed(1)}</span>
-                          </span>
+                          {role.rating > 0 && (
+                            <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-md border border-white/15 inline-flex items-center gap-0.5 text-[10px] font-mono font-bold text-[#F5C518]">
+                              <Star className="w-2.5 h-2.5 fill-current" />
+                              <span>{role.rating.toFixed(1)}</span>
+                            </span>
+                          )}
                         </div>
 
                         <div className="p-2.5">

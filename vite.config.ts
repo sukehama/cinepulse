@@ -12,10 +12,18 @@ export default defineConfig(({mode}) => {
     process.env.TMDB_API_KEY ||
     '';
 
+  const omdbFallbackKey =
+    env.VITE_OMDB_API_KEY ||
+    process.env.VITE_OMDB_API_KEY ||
+    env.OMDB_API_KEY ||
+    process.env.OMDB_API_KEY ||
+    '';
+
   return {
     plugins: [react(), tailwindcss()],
     define: {
       __TMDB_ENV_FALLBACK__: JSON.stringify(tmdbFallbackKey),
+      __OMDB_ENV_FALLBACK__: JSON.stringify(omdbFallbackKey),
     },
     resolve: {
       alias: {

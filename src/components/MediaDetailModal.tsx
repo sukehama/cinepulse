@@ -17,9 +17,14 @@ import {
   ThumbsUp,
   Film,
   Layers,
+  ExternalLink,
+  Tv,
+  Users,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { ImdbBadge, RottenTomatoesBadge } from './RatingBadges';
+import { RatingStrip, isUnreleased } from './RatingBadges';
 import { PosterPickerModal } from './PosterPickerModal';
 
 interface RgbColor {
@@ -161,6 +166,11 @@ export const MediaDetailModal: React.FC = () => {
     submitReview,
     likeReview,
     resolvePosterUrl,
+    getCommunityUserScore,
+    friendActivities,
+    acceptedFriends,
+    communityReviews,
+    openUserProfile,
   } = useApp();
 
   const [isPlayingTrailer, setIsPlayingTrailer] = useState(false);
@@ -170,6 +180,7 @@ export const MediaDetailModal: React.FC = () => {
   const [loadingSeason, setLoadingSeason] = useState<boolean>(false);
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
   const [isSynopsisExpanded, setIsSynopsisExpanded] = useState<boolean>(false);
+  const [isFriendsRatedExpanded, setIsFriendsRatedExpanded] = useState<boolean>(false);
   const [logoStatus, setLogoStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
 
   // Movie inline 5-star scrubber state (movies only — TV uses calculated episode average)
@@ -210,6 +221,7 @@ export const MediaDetailModal: React.FC = () => {
     setSelectedSeason(1);
     setFailedThumbs({});
     setIsSynopsisExpanded(false);
+    setIsFriendsRatedExpanded(false);
     setShowReviewForm(false);
     setInlineHoverRating(null);
     setPoppedMovieStar(null);
@@ -244,11 +256,83 @@ export const MediaDetailModal: React.FC = () => {
     return watchHistory.find((entry) => aliases.has(entry.mediaId));
   }, [selectedMedia, watchHistory]);
 
+  // Friends who rated this title (combined from friendActivities + acceptedFriends communityReviews)
+  const friendsRatingSummary = useMemo(() => {
+    if (!selectedMedia) return { entries: [], avgRating: 0 };
+    const mediaAliases = new Set<string>([selectedMedia.id]);
+    if (selectedMedia.imdbId) mediaAliases.add(selectedMedia.imdbId);
+    if (selectedMedia.tmdbId) mediaAliases.add(String(selectedMedia.tmdbId));
+    const normTitle = selectedMedia.title.trim().toLowerCase();
+    const friendUidSet = new Set(acceptedFriends.map((f) => f.uid));
+    const friendByUid = new Map(acceptedFriends.map((f) => [f.uid, f]));
+
+    const byUid = new Map<
+      string,
+      {
+        uid: string;
+        name: string;
+        handle?: string;
+        avatar: string;
+        rating: number;
+        quote?: string;
+        seedMember?: typeof acceptedFriends[number];
+      }
+    >();
+
+    friendActivities.forEach((act) => {
+      const matches =
+        mediaAliases.has(act.mediaId) ||
+        act.mediaTitle.trim().toLowerCase() === normTitle;
+      if (!matches) return;
+      const normRating = act.rating > 5 ? act.rating / 2 : act.rating;
+      if (!normRating || normRating <= 0) return;
+      const existing = byUid.get(act.friendId);
+      if (!existing || normRating >= existing.rating) {
+        byUid.set(act.friendId, {
+          uid: act.friendId,
+          name: act.friendName,
+          handle: act.friendHandle,
+          avatar: act.friendAvatar,
+          rating: normRating,
+          quote: act.review,
+          seedMember: friendByUid.get(act.friendId),
+        });
+      }
+    });
+
+    communityReviews.forEach((rev) => {
+      if (!friendUidSet.has(rev.userId)) return;
+      if (!mediaAliases.has(rev.mediaId)) return;
+      const normRating = rev.rating > 5 ? rev.rating / 2 : rev.rating;
+      if (!normRating || normRating <= 0) return;
+      if (!byUid.has(rev.userId)) {
+        const member = friendByUid.get(rev.userId);
+        byUid.set(rev.userId, {
+          uid: rev.userId,
+          name: member?.displayName || rev.authorName,
+          handle: member?.handle || rev.authorHandle,
+          avatar: member?.photoURL || rev.authorAvatar,
+          rating: normRating,
+          quote: rev.hasSpoilers ? undefined : rev.content,
+          seedMember: member,
+        });
+      }
+    });
+
+    const entries = Array.from(byUid.values());
+    const avgRating =
+      entries.length > 0
+        ? entries.reduce((sum, e) => sum + e.rating, 0) / entries.length
+        : 0;
+    return { entries, avgRating };
+  }, [selectedMedia, friendActivities, acceptedFriends, communityReviews]);
+
   if (!selectedMedia) return null;
 
   const isTv = selectedMedia.mediaType === 'tv';
+  const mediaUnreleased = isUnreleased(selectedMedia);
   const inWatchlist = isInWatchlist(selectedMedia.id);
-  const watched = isWatched(selectedMedia.id);
+  const watched = !mediaUnreleased && isWatched(selectedMedia.id);
   const isFavorite = currentUser.favoriteFourIds?.includes(selectedMedia.id);
 
   // Movie rating state
@@ -360,10 +444,14 @@ export const MediaDetailModal: React.FC = () => {
     ? 'Television Series'
     : 'Feature Film';
 
-  // IMDb + Rotten Tomatoes scores
-  const imdbScore = selectedMedia.imdbRating || selectedMedia.rating || 8.4;
+  // Real IMDb + Rotten Tomatoes scores (zero fabricated fallbacks)
+  const imdbScore =
+    selectedMedia.imdbRating || (selectedMedia.rating > 0 ? selectedMedia.rating : undefined);
   const rtScore =
-    selectedMedia.rottenTomatoes || Math.min(99, Math.max(70, Math.round(imdbScore * 10.2 - 2)));
+    selectedMedia.rottenTomatoes && selectedMedia.rottenTomatoes > 0
+      ? selectedMedia.rottenTomatoes
+      : undefined;
+  const communityUserScore = getCommunityUserScore(selectedMedia);
 
   const recommendations = mediaList
     .filter(
@@ -683,32 +771,30 @@ export const MediaDetailModal: React.FC = () => {
                   )}
                 </div>
 
-                {/* Vector Score Badges Row (IMDb, Rotten Tomatoes + Calculated Series Rating for TV) */}
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-0.5 text-xs font-mono">
-                  <ImdbBadge score={imdbScore} size="sm" />
-                  <span aria-hidden="true" className="text-white/20">·</span>
-                  <RottenTomatoesBadge score={rtScore} size="sm" />
-
-                  {isTv && (
-                    <>
-                      <span aria-hidden="true" className="text-white/20">·</span>
-                      {seriesRatingData.average !== null ? (
-                        <span className="inline-flex items-center gap-1.5 text-[#F5C518] font-bold">
-                          <span className="text-white/75 font-sans font-semibold">Your Avg:</span>
-                          <span className="tabular-nums">
-                            ★ {seriesRatingData.average.toFixed(1)}
-                          </span>
-                          <span className="text-[#9BA1A6] font-sans font-normal">
-                            from {seriesRatingData.ratedCount}{' '}
-                            {seriesRatingData.ratedCount === 1 ? 'ep' : 'eps'}
-                          </span>
-                        </span>
-                      ) : (
-                        <span className="text-[#9BA1A6] font-sans text-xs">
-                          Rate episodes to generate score
-                        </span>
-                      )}
-                    </>
+                {/* Vector Score Badges Row */}
+                <div className="pt-0.5">
+                  <RatingStrip
+                    media={{
+                      releaseDate: selectedMedia.releaseDate,
+                      releaseYear: selectedMedia.releaseYear,
+                      voteCount: selectedMedia.voteCount,
+                      status: selectedMedia.status,
+                      imdbRating: imdbScore,
+                      rottenTomatoes: rtScore,
+                      userScore: isTv
+                        ? seriesRatingData.average !== null
+                          ? seriesRatingData.average
+                          : communityUserScore
+                        : savedMovieRating > 0
+                        ? savedMovieRating
+                        : communityUserScore,
+                    }}
+                    size="sm"
+                  />
+                  {isTv && !mediaUnreleased && seriesRatingData.average === null && (
+                    <p className="text-[11px] text-[#9BA1A6] font-sans mt-1">
+                      Rate individual episodes below to generate your series average ★ score.
+                    </p>
                   )}
                 </div>
               </div>
@@ -717,14 +803,16 @@ export const MediaDetailModal: React.FC = () => {
             {/* Single-Line Action Row (+ LOG, WATCHLIST, Heart) + Dedicated Movie Half-Star Rating Row */}
             <div className="space-y-2.5">
               <div className="flex items-center gap-2.5 w-full">
-                <button
-                  type="button"
-                  onClick={handleLogButtonClick}
-                  className="flex-1 sm:flex-initial h-11 px-4 sm:px-6 rounded-xl bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/15 transition-transform active:scale-95 whitespace-nowrap"
-                >
-                  <Plus className="w-4 h-4 stroke-[3] shrink-0" />
-                  <span>{isTv ? 'LOG EPISODE' : watched ? 'LOG AGAIN' : 'LOG'}</span>
-                </button>
+                {!mediaUnreleased && (
+                  <button
+                    type="button"
+                    onClick={handleLogButtonClick}
+                    className="flex-1 sm:flex-initial h-11 px-4 sm:px-6 rounded-xl bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/15 transition-transform active:scale-95 whitespace-nowrap"
+                  >
+                    <Plus className="w-4 h-4 stroke-[3] shrink-0" />
+                    <span>{isTv ? 'LOG EPISODE' : watched ? 'LOG AGAIN' : 'LOG'}</span>
+                  </button>
+                )}
 
                 <button
                   type="button"
@@ -732,11 +820,21 @@ export const MediaDetailModal: React.FC = () => {
                   className={`flex-1 sm:flex-initial h-11 px-3.5 sm:px-5 rounded-xl border text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all active:scale-95 whitespace-nowrap ${
                     inWatchlist
                       ? 'bg-[#F5C518]/15 border-[#F5C518] text-[#F5C518]'
+                      : mediaUnreleased
+                      ? 'bg-[#F5C518] hover:bg-amber-400 border-[#F5C518] text-black font-black'
                       : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.15] text-white'
                   }`}
                 >
                   <Bookmark className={`w-4 h-4 shrink-0 ${inWatchlist ? 'fill-current' : ''}`} />
-                  <span>{inWatchlist ? 'Watchlisted' : 'Watchlist'}</span>
+                  <span>
+                    {mediaUnreleased
+                      ? inWatchlist
+                        ? 'Notify Me on Release ✓'
+                        : 'Notify Me on Release'
+                      : inWatchlist
+                      ? 'Watchlisted'
+                      : 'Watchlist'}
+                  </span>
                 </button>
 
                 <button
@@ -756,8 +854,8 @@ export const MediaDetailModal: React.FC = () => {
                 </button>
               </div>
 
-              {/* Interactive Half-Star Bar (Movies Only — TV Series uses Calculated Episode Average) */}
-              {!isTv && (
+              {/* Interactive Half-Star Bar (Movies Only & Released Only — TV Series uses Calculated Episode Average) */}
+              {!isTv && !mediaUnreleased && (
                 <div className="inline-flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-black/70 border border-white/[0.12]">
                   <div
                     ref={starTrackRef}
@@ -838,7 +936,7 @@ export const MediaDetailModal: React.FC = () => {
                 </span>
               </div>
 
-              {nextEpisode && (
+              {!mediaUnreleased && nextEpisode && (
                 <button
                   type="button"
                   onClick={handleLogNextEpisode}
@@ -908,7 +1006,166 @@ export const MediaDetailModal: React.FC = () => {
                   {isSynopsisExpanded ? 'Show less' : 'Read more'}
                 </button>
               )}
+
+              {/* Friends Who Rated This Expandable Pill */}
+              {friendsRatingSummary.entries.length > 0 && (
+                <div className="mt-4">
+                  <button
+                    type="button"
+                    onClick={() => setIsFriendsRatedExpanded((prev) => !prev)}
+                    className="w-full sm:w-auto inline-flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.12] hover:border-[#F5C518]/40 transition-all text-left"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="flex -space-x-2 shrink-0">
+                        {friendsRatingSummary.entries.slice(0, 4).map((fr) => (
+                          <img
+                            key={fr.uid}
+                            src={fr.avatar}
+                            alt={fr.name}
+                            referrerPolicy="no-referrer"
+                            className="w-6 h-6 rounded-full object-cover object-[50%_18%] border border-[#09090B]"
+                          />
+                        ))}
+                      </div>
+                      <span className="text-xs font-semibold text-white truncate">
+                        {friendsRatingSummary.entries.length}{' '}
+                        {friendsRatingSummary.entries.length === 1 ? 'friend' : 'friends'} rated this
+                      </span>
+                      <span className="text-xs font-mono font-black text-[#F5C518] shrink-0">
+                        · ★ {friendsRatingSummary.avgRating.toFixed(1)} avg
+                      </span>
+                    </div>
+                    {isFriendsRatedExpanded ? (
+                      <ChevronUp className="w-4 h-4 text-[#9BA1A6] shrink-0" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4 text-[#9BA1A6] shrink-0" />
+                    )}
+                  </button>
+
+                  {isFriendsRatedExpanded && (
+                    <div className="mt-2.5 space-y-2 p-3 rounded-2xl bg-black/50 border border-white/[0.08] view-enter">
+                      {friendsRatingSummary.entries.map((fr) => (
+                        <button
+                          key={`fr_rate_${fr.uid}`}
+                          type="button"
+                          onClick={() => openUserProfile(fr.uid, fr.seedMember)}
+                          className="w-full p-2.5 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] flex items-start justify-between gap-3 text-left transition-colors"
+                        >
+                          <div className="flex items-start gap-2.5 min-w-0">
+                            <img
+                              src={fr.avatar}
+                              alt={fr.name}
+                              referrerPolicy="no-referrer"
+                              className="w-8 h-8 rounded-full object-cover object-[50%_18%] border border-white/15 shrink-0"
+                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <span className="text-xs font-bold text-white truncate">
+                                  {fr.name}
+                                </span>
+                                {fr.handle && (
+                                  <span className="text-[10px] font-mono text-[#9BA1A6] truncate">
+                                    {fr.handle}
+                                  </span>
+                                )}
+                              </div>
+                              {fr.quote && (
+                                <p className="text-[11px] text-[#9BA1A6] line-clamp-2 mt-0.5">
+                                  &ldquo;{fr.quote}&rdquo;
+                                </p>
+                              )}
+                            </div>
+                          </div>
+
+                          <span className="px-2 py-0.5 rounded-full bg-[#F5C518]/15 border border-[#F5C518]/35 text-[#F5C518] text-xs font-mono font-black tabular-nums shrink-0">
+                            ★ {fr.rating.toFixed(1)}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
+
+            {/* Glassmorphic Where to Watch Section */}
+            {(selectedMedia.watchProviders || selectedMedia.hydrated) && (
+              <div className="px-5 sm:px-7 py-4 border-t border-white/[0.08] bg-white/[0.02] backdrop-blur-md">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+                  <div className="flex items-center gap-2">
+                    <Tv className="w-4 h-4 text-[#F5C518]" />
+                    <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-wider">
+                      Where to Watch
+                    </h3>
+                    {selectedMedia.watchProviders?.region && (
+                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-[#9BA1A6]">
+                        {selectedMedia.watchProviders.region}
+                      </span>
+                    )}
+                  </div>
+                  {selectedMedia.watchProviders?.link && (
+                    <a
+                      href={selectedMedia.watchProviders.link}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#F5C518] hover:text-amber-300 uppercase tracking-wider"
+                    >
+                      <span>View Watch Options</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
+                </div>
+
+                {selectedMedia.watchProviders &&
+                (selectedMedia.watchProviders.flatrate.length > 0 ||
+                  selectedMedia.watchProviders.rent.length > 0 ||
+                  selectedMedia.watchProviders.buy.length > 0) ? (
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {(
+                      [
+                        { label: 'Stream', items: selectedMedia.watchProviders.flatrate },
+                        { label: 'Rent', items: selectedMedia.watchProviders.rent },
+                        { label: 'Buy', items: selectedMedia.watchProviders.buy },
+                      ] as const
+                    )
+                      .filter((grp) => grp.items.length > 0)
+                      .map((grp) => (
+                        <div
+                          key={grp.label}
+                          className="p-3 rounded-xl bg-black/55 border border-white/[0.08] space-y-2"
+                        >
+                          <span className="text-[10px] font-black uppercase tracking-widest text-[#9BA1A6] block">
+                            {grp.label}
+                          </span>
+                          <div className="flex flex-wrap items-center gap-2">
+                            {grp.items.slice(0, 6).map((prov) => (
+                              <div
+                                key={`${grp.label}_${prov.providerId}`}
+                                title={prov.providerName}
+                                className="flex items-center gap-1.5 pr-2 rounded-lg bg-white/[0.04] border border-white/[0.08] overflow-hidden"
+                              >
+                                <img
+                                  src={prov.logoUrl}
+                                  alt={prov.providerName}
+                                  referrerPolicy="no-referrer"
+                                  className="w-8 h-8 rounded-l-lg object-cover shrink-0"
+                                />
+                                <span className="text-[11px] font-semibold text-white/90 truncate max-w-[92px]">
+                                  {prov.providerName}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-[#9BA1A6]">
+                    Streaming provider data unavailable for this region.
+                  </p>
+                )}
+              </div>
+            )}
 
             {/* Compact Horizontal Scrolling Cast Row (with Skeleton Loader while hydrating) */}
             {(!selectedMedia.hydrated && (!selectedMedia.cast || selectedMedia.cast.length === 0)) ? (
@@ -967,7 +1224,7 @@ export const MediaDetailModal: React.FC = () => {
                             const target = e.target as HTMLImageElement;
                             target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(c.name)}&background=18181b&color=F5C518&size=185&bold=true`;
                           }}
-                          className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-300"
+                          className="w-full h-full object-cover object-[50%_18%] group-hover:scale-105 transition-transform duration-300"
                         />
                       </div>
                       <div className="p-2">
@@ -997,20 +1254,26 @@ export const MediaDetailModal: React.FC = () => {
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowReviewForm(!showReviewForm)}
-                  className={`py-2 px-4 rounded-full text-xs font-bold uppercase tracking-wider transition-all active:scale-95 ${
-                    showReviewForm
-                      ? 'bg-white/[0.08] text-[#9BA1A6] hover:text-white border border-white/[0.14]'
-                      : 'bg-white/[0.06] hover:bg-[#F5C518] hover:text-black text-white border border-white/[0.15]'
-                  }`}
-                >
-                  {showReviewForm ? 'Cancel' : '+ Write a Review'}
-                </button>
+                {mediaUnreleased ? (
+                  <span className="py-1.5 px-3 rounded-full bg-white/[0.04] border border-white/[0.1] text-[11px] font-semibold text-zinc-400">
+                    Reviews &amp; logging unlock on release
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowReviewForm(!showReviewForm)}
+                    className={`py-2 px-4 rounded-full text-xs font-bold uppercase tracking-wider transition-all active:scale-95 ${
+                      showReviewForm
+                        ? 'bg-white/[0.08] text-[#9BA1A6] hover:text-white border border-white/[0.14]'
+                        : 'bg-white/[0.06] hover:bg-[#F5C518] hover:text-black text-white border border-white/[0.15]'
+                    }`}
+                  >
+                    {showReviewForm ? 'Cancel' : '+ Write a Review'}
+                  </button>
+                )}
               </div>
 
-              {showReviewForm && (
+              {showReviewForm && !mediaUnreleased && (
                 <form
                   onSubmit={handlePostCommunityReview}
                   className="mb-5 p-4 sm:p-5 bg-white/[0.03] backdrop-blur-md border border-[#F5C518]/30 rounded-2xl space-y-4 view-enter"
@@ -1277,14 +1540,16 @@ export const MediaDetailModal: React.FC = () => {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => markSeasonWatched(selectedMedia, selectedSeason)}
-                    className="py-2 px-3.5 rounded-lg text-xs font-bold uppercase tracking-wider bg-white/[0.06] hover:bg-[#F5C518] hover:text-black text-[#F5C518] border border-[#F5C518]/30 flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                  >
-                    <CheckCheck className="w-3.5 h-3.5" />
-                    <span>Mark Season {selectedSeason} Watched</span>
-                  </button>
+                  {!mediaUnreleased && (
+                    <button
+                      type="button"
+                      onClick={() => markSeasonWatched(selectedMedia, selectedSeason)}
+                      className="py-2 px-3.5 rounded-lg text-xs font-bold uppercase tracking-wider bg-white/[0.06] hover:bg-[#F5C518] hover:text-black text-[#F5C518] border border-[#F5C518]/30 flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      <span>Mark Season {selectedSeason} Watched</span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1456,40 +1721,42 @@ export const MediaDetailModal: React.FC = () => {
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                        <button
-                          type="button"
-                          onClick={openEpisodeSheet}
-                          title={`Log & Rate ${epCode}`}
-                          className="h-11 px-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.1] hover:border-white/[0.25] text-[#9BA1A6] hover:text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
-                        >
-                          <MessageSquarePlus className="w-3.5 h-3.5 text-[#F5C518]" />
-                          <span>{isEpWatched ? 'Edit Rating' : 'Log & Rate'}</span>
-                        </button>
+                      {!mediaUnreleased && (
+                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                          <button
+                            type="button"
+                            onClick={openEpisodeSheet}
+                            title={`Log & Rate ${epCode}`}
+                            className="h-11 px-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.1] hover:border-white/[0.25] text-[#9BA1A6] hover:text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
+                          >
+                            <MessageSquarePlus className="w-3.5 h-3.5 text-[#F5C518]" />
+                            <span>{isEpWatched ? 'Edit Rating' : 'Log & Rate'}</span>
+                          </button>
 
-                        {/* Circular Checkmark: Clicking watched yellow ✓ immediately unlogs; unwatched opens 2-step Log sheet */}
-                        <button
-                          type="button"
-                          onClick={handleCheckmarkClick}
-                          aria-label={isEpWatched ? `Unlog ${epCode}` : `Log ${epCode} watched`}
-                          title={
-                            isEpWatched
-                              ? 'Click to unmark watched & remove from Diary'
-                              : 'Click to log episode watched'
-                          }
-                          className={`w-11 h-11 rounded-full flex items-center justify-center border transition-all duration-200 active:scale-90 ${
-                            isEpWatched
-                              ? 'bg-[#F5C518] hover:bg-amber-300 border-[#F5C518] text-black shadow-md shadow-amber-500/20'
-                              : 'bg-white/[0.04] hover:bg-[#F5C518]/15 border-white/[0.2] hover:border-[#F5C518] text-[#9BA1A6] hover:text-[#F5C518]'
-                          }`}
-                        >
-                          <Check
-                            className={`w-4 h-4 stroke-[3] transition-transform duration-200 ${
-                              isEpWatched ? 'scale-105' : 'opacity-60 group-hover:opacity-100'
+                          {/* Circular Checkmark: Clicking watched yellow ✓ immediately unlogs; unwatched opens 2-step Log sheet */}
+                          <button
+                            type="button"
+                            onClick={handleCheckmarkClick}
+                            aria-label={isEpWatched ? `Unlog ${epCode}` : `Log ${epCode} watched`}
+                            title={
+                              isEpWatched
+                                ? 'Click to unmark watched & remove from Diary'
+                                : 'Click to log episode watched'
+                            }
+                            className={`w-11 h-11 rounded-full flex items-center justify-center border transition-all duration-200 active:scale-90 ${
+                              isEpWatched
+                                ? 'bg-[#F5C518] hover:bg-amber-300 border-[#F5C518] text-black shadow-md shadow-amber-500/20'
+                                : 'bg-white/[0.04] hover:bg-[#F5C518]/15 border-white/[0.2] hover:border-[#F5C518] text-[#9BA1A6] hover:text-[#F5C518]'
                             }`}
-                          />
-                        </button>
-                      </div>
+                          >
+                            <Check
+                              className={`w-4 h-4 stroke-[3] transition-transform duration-200 ${
+                                isEpWatched ? 'scale-105' : 'opacity-60 group-hover:opacity-100'
+                              }`}
+                            />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1525,9 +1792,11 @@ export const MediaDetailModal: React.FC = () => {
                     </h5>
                     <div className="flex items-center justify-between text-[11px] text-[#9BA1A6] mt-1 font-mono">
                       <span>{rec.releaseYear}</span>
-                      <span className="text-[#F5C518] font-bold">
-                        ★ {(rec.imdbRating || rec.rating).toFixed(1)}
-                      </span>
+                      {!isUnreleased(rec) && (rec.imdbRating || rec.rating) > 0 && (
+                        <span className="text-[#F5C518] font-bold">
+                          ★ {(rec.imdbRating || rec.rating).toFixed(1)}
+                        </span>
+                      )}
                     </div>
                   </div>
                 </div>

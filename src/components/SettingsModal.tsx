@@ -30,12 +30,19 @@ export const SettingsModal: React.FC = () => {
     syncStremioAccountProgress,
     watchHistory,
     watchlist,
+    importTraktJsonFiles,
+    showCriticBadgesOnCards,
+    setShowCriticBadgesOnCards,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'sync' | 'theme' | 'data' | 'api'>('sync');
   const [syncStatus, setSyncStatus] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+
+  // Trakt JSON Importer progress state
+  const [traktProgress, setTraktProgress] = useState<{ pct: number; label: string } | null>(null);
+  const [isImportingTrakt, setIsImportingTrakt] = useState(false);
 
   // Stremio Scrobbler & Account Sync state
   const [stremioMode, setStremioMode] = useState<'authKey' | 'credentials'>('authKey');
@@ -168,9 +175,38 @@ export const SettingsModal: React.FC = () => {
     URL.revokeObjectURL(url);
   };
 
+  const handleTraktJsonUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const fileList = e.target.files;
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
+    e.target.value = '';
+
+    setSyncError(null);
+    setSyncStatus(null);
+    setIsImportingTrakt(true);
+    setTraktProgress({ pct: 5, label: `Preparing ${files.length} Trakt file(s)...` });
+
+    try {
+      const result = await importTraktJsonFiles(files, (pct, label) => {
+        setTraktProgress({ pct, label });
+      });
+      setSyncStatus(
+        `Trakt import complete: +${result.moviesAdded} movies, +${result.episodesAdded} episodes, ${result.ratingsUpdated} ratings updated, +${result.watchlistAdded} watchlisted.`
+      );
+      setTimeout(() => setSyncStatus(null), 8000);
+    } catch (err) {
+      setSyncError(
+        err instanceof Error ? err.message : 'Failed to parse or import Trakt JSON files.'
+      );
+    } finally {
+      setIsImportingTrakt(false);
+      setTimeout(() => setTraktProgress(null), 1200);
+    }
+  };
+
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="relative w-full sm:max-w-2xl max-h-[85vh] flex flex-col bg-[#0a0a0c] border-t sm:border border-white/[0.15] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200">
+      <div className="relative w-full max-w-2xl max-h-[85vh] flex flex-col bg-[#0a0a0c] border border-white/[0.15] rounded-2xl shadow-2xl overflow-hidden">
         {/* Sticky Top Header */}
         <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-4 border-b border-white/[0.08] bg-black/70">
           <div className="flex items-center gap-3 min-w-0">
@@ -197,8 +233,8 @@ export const SettingsModal: React.FC = () => {
           </button>
         </div>
 
-        {/* Scrollable Horizontal Pill Tab Bar */}
-        <div className="shrink-0 flex items-center gap-2 overflow-x-auto no-scrollbar px-5 py-3 border-b border-white/[0.08] bg-black/40">
+        {/* Centered Horizontal Pill Tab Bar */}
+        <div className="shrink-0 flex items-center justify-center gap-2 overflow-x-auto no-scrollbar px-5 py-3 border-b border-white/[0.08] bg-black/40">
           {(
             [
               { id: 'sync', label: 'Importers' },
@@ -394,22 +430,66 @@ export const SettingsModal: React.FC = () => {
                 </form>
               </div>
 
-              {/* Trakt.tv */}
-              <div className="p-4 bg-black border border-white/[0.1] rounded-xl space-y-2.5">
-                <span className="font-bold text-sm text-white block">
-                  Trakt.tv Official Sync
-                </span>
-                <p className="text-xs text-[#9BA1A6]">
-                  Sync your verified Trakt watch history, episode progress, and diary entries.
-                </p>
-                <button
-                  onClick={() => handleTestImport('trakt')}
-                  disabled={isProcessing}
-                  className="py-2 px-4 bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-colors rounded-lg"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 ${isProcessing ? 'animate-spin' : ''}`} />
-                  <span>Sync Trakt Watch History</span>
-                </button>
+              {/* Trakt.tv JSON Importer */}
+              <div className="p-4 bg-black border border-white/[0.1] rounded-xl space-y-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <span className="font-bold text-sm text-white block">
+                      Trakt.tv JSON Export Importer
+                    </span>
+                    <p className="text-xs text-[#9BA1A6] mt-0.5 leading-relaxed">
+                      Upload <span className="font-mono text-white/80">watched-movies.json</span>,{' '}
+                      <span className="font-mono text-white/80">watched-shows.json</span>,{' '}
+                      <span className="font-mono text-white/80">ratings-movies.json</span>,{' '}
+                      <span className="font-mono text-white/80">ratings-shows.json</span>, or{' '}
+                      <span className="font-mono text-white/80">watchlist.json</span> (select multiple files at once).
+                    </p>
+                  </div>
+                </div>
+
+                {traktProgress && (
+                  <div className="p-3 rounded-lg bg-[#09090B] border border-[#F5C518]/30 space-y-1.5">
+                    <div className="flex items-center justify-between text-[11px] font-mono">
+                      <span className="text-white/90 truncate">{traktProgress.label}</span>
+                      <span className="text-[#F5C518] font-bold shrink-0">{traktProgress.pct}%</span>
+                    </div>
+                    <div className="w-full h-1.5 bg-white/[0.08] rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#F5C518] transition-all duration-300"
+                        style={{ width: `${traktProgress.pct}%` }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label
+                    className={`py-2 px-4 bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider inline-flex items-center gap-2 transition-colors rounded-lg cursor-pointer ${
+                      isImportingTrakt ? 'opacity-60 pointer-events-none' : ''
+                    }`}
+                  >
+                    <UploadCloud className="w-4 h-4" />
+                    <span>{isImportingTrakt ? 'Importing Trakt...' : 'Choose Trakt JSON Files'}</span>
+                    <input
+                      type="file"
+                      accept=".json,application/json"
+                      multiple
+                      disabled={isImportingTrakt}
+                      onChange={handleTraktJsonUpload}
+                      className="hidden"
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    onClick={() => handleTestImport('trakt')}
+                    disabled={isProcessing || isImportingTrakt}
+                    className="py-2 px-3.5 bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-white font-bold text-xs uppercase tracking-wider inline-flex items-center gap-1.5 transition-colors rounded-lg"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isProcessing ? 'animate-spin' : ''}`} />
+                    <span>Quick Sync</span>
+                  </button>
+                </div>
               </div>
 
               {/* Letterboxd CSV */}
@@ -523,9 +603,35 @@ export const SettingsModal: React.FC = () => {
             </div>
           )}
 
-          {/* Tab 4: Metadata Engine */}
+          {/* Tab 4: Metadata Engine & Display Preferences */}
           {activeTab === 'api' && (
             <div className="space-y-4 text-xs text-[#9BA1A6]">
+              <div className="p-4 bg-black border border-white/[0.1] rounded-xl flex items-center justify-between gap-4">
+                <div className="space-y-1 min-w-0">
+                  <span className="font-bold text-sm text-white block">
+                    Show IMDb &amp; Rotten Tomatoes Badges on Cards
+                  </span>
+                  <p className="text-xs text-[#9BA1A6] leading-relaxed">
+                    Keep poster grids clean with only Year &amp; Star Rating (OFF), or show IMDb and Rotten Tomatoes badges directly below every poster card (Detail pages always show full badges).
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={showCriticBadgesOnCards}
+                  onClick={() => setShowCriticBadgesOnCards(!showCriticBadgesOnCards)}
+                  aria-label="Toggle IMDb and Rotten Tomatoes badges on poster cards"
+                  className={`w-12 h-7 rounded-full p-1 transition-colors flex items-center shrink-0 ${
+                    showCriticBadgesOnCards
+                      ? 'bg-[#F5C518] justify-end'
+                      : 'bg-white/20 justify-start'
+                  }`}
+                >
+                  <span className="w-5 h-5 rounded-full bg-white shadow" />
+                </button>
+              </div>
+
               <div className="p-4 bg-black border border-white/[0.1] rounded-xl space-y-2">
                 <div className="flex items-center gap-2">
                   <Database className="w-4 h-4 text-[#F5C518]" />

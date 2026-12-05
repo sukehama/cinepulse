@@ -29,6 +29,24 @@ export function getTmdbApiKey(): string {
   return resolved;
 }
 
+export function getOmdbApiKey(): string {
+  const viteKey =
+    typeof import.meta !== 'undefined' && import.meta.env?.VITE_OMDB_API_KEY
+      ? String(import.meta.env.VITE_OMDB_API_KEY).trim()
+      : '';
+  const fallbackKey =
+    typeof __OMDB_ENV_FALLBACK__ !== 'undefined' ? String(__OMDB_ENV_FALLBACK__).trim() : '';
+
+  const resolved =
+    viteKey && viteKey !== 'YOUR_OMDB_API_KEY'
+      ? viteKey
+      : fallbackKey && fallbackKey !== 'YOUR_OMDB_API_KEY'
+      ? fallbackKey
+      : '';
+
+  return resolved;
+}
+
 export function isTmdbClientConfigured(): boolean {
   return Boolean(getTmdbApiKey());
 }
@@ -60,4 +78,10 @@ export function buildTmdbPosterUrl(
   if (!posterPath) return '';
   if (posterPath.startsWith('http')) return posterPath;
   return `${TMDB_CONFIG.imageBaseUrl}/${size}${posterPath}`;
+}
+
+export function buildTmdbProviderLogoUrl(logoPath?: string | null): string {
+  if (!logoPath) return '';
+  if (logoPath.startsWith('http')) return logoPath;
+  return `${TMDB_CONFIG.imageBaseUrl}/original${logoPath}`;
 }

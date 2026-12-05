@@ -10,9 +10,14 @@ import {
   Sparkles,
   Clock,
   HelpCircle,
+  Minus,
+  Plus,
+  Bell,
+  Bookmark,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { MediaItem } from '../types';
+import { isUnreleased, formatReleaseStatus } from '../lib/mediaStatus';
 
 type DateChoice = 'today' | 'release' | 'custom' | 'unknown';
 
@@ -49,6 +54,8 @@ export const LogWatchModal: React.FC = () => {
     mediaList,
     fetchSeasonEpisodes,
     resolvePosterUrl,
+    toggleWatchlist,
+    isInWatchlist,
   } = useApp();
 
   const [activeMedia, setActiveMedia] = useState<MediaItem | null>(selectedMedia);
@@ -152,6 +159,8 @@ export const LogWatchModal: React.FC = () => {
 
   if (!isLogModalOpen || !currentItem) return null;
 
+  const isCurrentUnreleased = isUnreleased(currentItem);
+  const inWatchlist = isInWatchlist(currentItem.id);
   const isTv = currentItem.mediaType === 'tv';
 
   const matchedEpisode = isTv
@@ -336,6 +345,45 @@ export const LogWatchModal: React.FC = () => {
           </button>
         </div>
 
+        {/* UNRELEASED LOCK VIEW */}
+        {isCurrentUnreleased ? (
+          <div className="p-6 space-y-5 text-center">
+            <div className="w-12 h-12 rounded-2xl bg-[#F5C518]/15 border border-[#F5C518]/35 text-[#F5C518] flex items-center justify-center mx-auto">
+              <Bell className="w-6 h-6" />
+            </div>
+            <div className="space-y-1.5">
+              <span className="inline-flex px-2.5 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.12] text-[11px] font-mono text-zinc-400">
+                {formatReleaseStatus(currentItem)}
+              </span>
+              <h4 className="text-base font-black text-white">Not Yet Released</h4>
+              <p className="text-xs text-[#9BA1A6] max-w-xs mx-auto leading-relaxed">
+                Ratings and watch logs unlock once <span className="text-white font-semibold">{currentItem.title}</span> releases. Add it to your Watchlist to get notified.
+              </p>
+            </div>
+            <div className="flex items-center gap-2.5 pt-2">
+              <button
+                type="button"
+                onClick={closeLogModal}
+                className="flex-1 h-11 px-4 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/[0.14] text-white text-xs font-bold uppercase tracking-wider"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => toggleWatchlist(currentItem.id)}
+                className={`flex-1 h-11 px-4 rounded-xl text-xs font-black uppercase tracking-wider flex items-center justify-center gap-1.5 ${
+                  inWatchlist
+                    ? 'bg-[#F5C518]/20 border border-[#F5C518] text-[#F5C518]'
+                    : 'bg-[#F5C518] hover:bg-amber-400 text-black'
+                }`}
+              >
+                <Bookmark className={`w-4 h-4 ${inWatchlist ? 'fill-current' : ''}`} />
+                <span>{inWatchlist ? 'Watchlisted ✓' : 'Notify Me'}</span>
+              </button>
+            </div>
+          </div>
+        ) : (
+        <>
         {/* STEP 1 — RATE THIS WATCH (Strict Step Isolation) */}
         {step === 1 && (
           <div
@@ -371,15 +419,111 @@ export const LogWatchModal: React.FC = () => {
                 </div>
               )}
 
-              {/* Focused 5-Star Half-Step Bar (0.5 to 5.0) */}
-              <div className="p-5 bg-black/80 border border-white/[0.1] rounded-2xl space-y-4 text-center">
-                <div className="flex items-center justify-between">
+              {/* Tactile Stepper Rating Sheet (- 4.5 ★ +) */}
+              <div className="p-5 bg-black/85 border border-white/[0.1] rounded-2xl space-y-4 text-center">
+                <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-bold uppercase tracking-wider text-[#9BA1A6]">
                     Your Rating
                   </span>
-                  <span className="text-2xl font-black font-mono tabular-nums text-[#F5C518]">
-                    {displayRating > 0 ? `${displayRating.toFixed(1)} ★` : 'Tap a star'}
+                  <span
+                    className={`px-2.5 py-0.5 rounded-full text-[11px] font-black uppercase tracking-wider border ${
+                      displayRating >= 4.5
+                        ? 'bg-[#F5C518]/20 border-[#F5C518]/45 text-[#F5C518]'
+                        : displayRating >= 4.0
+                        ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                        : displayRating >= 3.0
+                        ? 'bg-sky-500/15 border-sky-500/35 text-sky-300'
+                        : displayRating >= 2.0
+                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+                        : displayRating > 0
+                        ? 'bg-rose-500/15 border-rose-500/35 text-rose-300'
+                        : 'bg-white/[0.06] border-white/[0.12] text-[#9BA1A6]'
+                    }`}
+                  >
+                    {displayRating >= 4.5
+                      ? 'Masterpiece!'
+                      : displayRating >= 4.0
+                      ? 'Great'
+                      : displayRating >= 3.0
+                      ? 'Good'
+                      : displayRating >= 2.0
+                      ? 'Decent'
+                      : displayRating > 0
+                      ? 'Skip'
+                      : 'Unrated'}
                   </span>
+                </div>
+
+                {/* Big Tactile - [ 4.5 ★ ] + Stepper */}
+                <div className="flex items-center justify-center gap-4">
+                  <button
+                    type="button"
+                    disabled={rating <= 0}
+                    onClick={() => {
+                      const next = Math.max(0, Math.round((rating - 0.5) * 2) / 2);
+                      setRating(next);
+                      setHoverRating(null);
+                      if (next > 0) triggerStarPop(next);
+                    }}
+                    aria-label="Decrease rating by half star"
+                    className="w-12 h-12 rounded-2xl bg-white/[0.06] hover:bg-white/[0.14] disabled:opacity-30 disabled:pointer-events-none border border-white/[0.14] text-white flex items-center justify-center transition-all active:scale-90"
+                  >
+                    <Minus className="w-5 h-5 stroke-[2.75]" />
+                  </button>
+
+                  <div className="min-w-[118px] py-2 px-4 rounded-2xl bg-[#0a0a0c] border border-white/[0.1] flex items-center justify-center gap-1.5">
+                    <span className="text-3xl font-black font-mono tabular-nums text-[#F5C518]">
+                      {displayRating > 0 ? displayRating.toFixed(1) : '—'}
+                    </span>
+                    <Star
+                      className={`w-6 h-6 ${
+                        displayRating > 0
+                          ? 'text-[#F5C518] fill-[#F5C518] drop-shadow-[0_0_10px_rgba(245,197,24,0.5)]'
+                          : 'text-white/20'
+                      }`}
+                    />
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={rating >= 5}
+                    onClick={() => {
+                      const next = Math.min(5, Math.round(((rating || 0) + 0.5) * 2) / 2);
+                      setRating(next);
+                      setHoverRating(null);
+                      triggerStarPop(next);
+                    }}
+                    aria-label="Increase rating by half star"
+                    className="w-12 h-12 rounded-2xl bg-[#F5C518]/15 hover:bg-[#F5C518] hover:text-black disabled:opacity-30 disabled:pointer-events-none border border-[#F5C518]/40 text-[#F5C518] flex items-center justify-center transition-all active:scale-90"
+                  >
+                    <Plus className="w-5 h-5 stroke-[2.75]" />
+                  </button>
+                </div>
+
+                {/* Quick 1–5 Star Preset Pills */}
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[1, 2, 3, 4, 5].map((preset) => {
+                    const isSelected = rating === preset;
+                    return (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setRating(preset);
+                          setHoverRating(null);
+                          triggerStarPop(preset);
+                        }}
+                        className={`h-9 rounded-xl font-mono text-xs font-black transition-all active:scale-95 flex items-center justify-center gap-0.5 ${
+                          isSelected
+                            ? 'bg-[#F5C518] text-black shadow-md shadow-amber-500/20'
+                            : 'bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.1] text-white'
+                        }`}
+                      >
+                        <span>{preset}</span>
+                        <Star className={`w-3 h-3 ${isSelected ? 'fill-black' : 'fill-[#F5C518] text-[#F5C518]'}`} />
+                      </button>
+                    );
+                  })}
                 </div>
 
                 <div
@@ -396,7 +540,7 @@ export const LogWatchModal: React.FC = () => {
                   aria-valuemin={0}
                   aria-valuemax={5}
                   aria-valuenow={rating}
-                  className="touch-none select-none cursor-pointer flex items-center justify-between px-2 py-3 rounded-xl bg-[#0a0a0c] border border-white/[0.08]"
+                  className="touch-none select-none cursor-pointer flex items-center justify-between px-2 py-2.5 rounded-xl bg-[#0a0a0c] border border-white/[0.08]"
                 >
                   {[1, 2, 3, 4, 5].map((starIndex) => {
                     const halfVal = starIndex - 0.5;
@@ -407,7 +551,7 @@ export const LogWatchModal: React.FC = () => {
                     return (
                       <div
                         key={starIndex}
-                        className={`relative w-12 h-12 flex items-center justify-center pointer-events-none transition-transform duration-200 ease-out ${
+                        className={`relative w-11 h-11 flex items-center justify-center pointer-events-none transition-transform duration-200 ease-out ${
                           isPopped
                             ? 'star-pop-active'
                             : isFull || isHalf
@@ -415,24 +559,20 @@ export const LogWatchModal: React.FC = () => {
                             : 'scale-100'
                         }`}
                       >
-                        <Star className="w-9 h-9 text-white/15" />
+                        <Star className="w-8 h-8 text-white/15" />
 
                         {(isFull || isHalf) && (
                           <div
                             className="absolute inset-0 flex items-center justify-center"
                             style={isHalf ? { clipPath: 'inset(0 50% 0 0)' } : undefined}
                           >
-                            <Star className="w-9 h-9 text-[#F5C518] fill-[#F5C518] drop-shadow-[0_0_12px_rgba(245,197,24,0.65)]" />
+                            <Star className="w-8 h-8 text-[#F5C518] fill-[#F5C518] drop-shadow-[0_0_12px_rgba(245,197,24,0.65)]" />
                           </div>
                         )}
                       </div>
                     );
                   })}
                 </div>
-
-                <p className="text-[11px] text-[#9BA1A6]">
-                  Tap or slide across stars for half-star precision (0.5 – 5.0)
-                </p>
               </div>
 
               {/* Optional Short Note */}
@@ -445,14 +585,14 @@ export const LogWatchModal: React.FC = () => {
               />
             </div>
 
-            {/* Step 1 Sticky Footer: Strictly Skip Rating + Next → */}
-            <div className="shrink-0 px-5 py-4 border-t border-white/[0.1] bg-[#0a0a0c] flex items-center justify-between gap-3">
+            {/* Step 1 Sticky Footer: Just Mark as Watched (No Rating) + Next → */}
+            <div className="shrink-0 px-5 py-4 border-t border-white/[0.1] bg-[#0a0a0c] flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2.5">
               <button
                 type="button"
                 onClick={() => goToStep2(0)}
-                className="h-11 px-4 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.12] text-xs font-bold text-[#9BA1A6] hover:text-white transition-colors whitespace-nowrap"
+                className="h-11 px-4 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.12] text-[11px] font-bold text-[#9BA1A6] hover:text-white transition-colors whitespace-nowrap"
               >
-                Skip Rating
+                Just Mark as Watched (No Rating)
               </button>
 
               <button
@@ -648,6 +788,8 @@ export const LogWatchModal: React.FC = () => {
               </button>
             </div>
           </div>
+        )}
+        </>
         )}
       </div>
     </div>

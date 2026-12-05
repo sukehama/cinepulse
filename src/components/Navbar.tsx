@@ -11,6 +11,8 @@ import {
   LogOut,
   User,
   Sliders,
+  ShieldCheck,
+  Sparkles,
 } from 'lucide-react';
 import { useApp, NavView } from '../context/AppContext';
 
@@ -29,6 +31,10 @@ export const Navbar: React.FC = () => {
     incomingFriendRequests,
     signInWithGoogle,
     signOutUser,
+    isAdmin,
+    appConfig,
+    setAdminModalOpen,
+    setWrappedModalOpen,
   } = useApp();
 
   const [isProfileDropdownOpen, setIsProfileDropdownOpen] = useState(false);
@@ -153,7 +159,7 @@ export const Navbar: React.FC = () => {
                   const target = e.target as HTMLImageElement;
                   target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(currentUser.name)}&background=18181b&color=F5C518&size=128&bold=true`;
                 }}
-                className="w-7 h-7 rounded-full object-cover"
+                className="w-7 h-7 rounded-full object-cover object-[50%_18%]"
               />
               {incomingFriendRequests.length > 0 && (
                 <span
@@ -178,7 +184,7 @@ export const Navbar: React.FC = () => {
                       src={currentUser.avatarUrl}
                       alt={currentUser.name}
                       referrerPolicy="no-referrer"
-                      className="w-10 h-10 rounded-full object-cover border border-white/[0.12]"
+                      className="w-10 h-10 rounded-full object-cover object-[50%_18%] border border-white/[0.12]"
                     />
                     <div className="min-w-0">
                       <span className="text-sm font-bold text-white block truncate">
@@ -285,6 +291,32 @@ export const Navbar: React.FC = () => {
                     <Palette className="w-3.5 h-3.5 text-[#9BA1A6]" />
                     <span>Atmosphere Theme</span>
                   </button>
+
+                  {(appConfig.wrapped2026Enabled || isAdmin) && (
+                    <button
+                      onClick={() => {
+                        setWrappedModalOpen(true);
+                        setIsProfileDropdownOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 text-xs text-[#F5C518] hover:bg-[#F5C518]/10 transition-colors text-left font-bold"
+                    >
+                      <Sparkles className="w-3.5 h-3.5 text-[#F5C518]" />
+                      <span>2026 Wrapped</span>
+                    </button>
+                  )}
+
+                  {isAdmin && (
+                    <button
+                      onClick={() => {
+                        setAdminModalOpen(true);
+                        setIsProfileDropdownOpen(false);
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-1.5 text-xs text-[#F5C518] hover:bg-[#F5C518]/15 border border-[#F5C518]/25 bg-[#F5C518]/5 transition-colors text-left font-black uppercase tracking-wider mt-1"
+                    >
+                      <ShieldCheck className="w-3.5 h-3.5 text-[#F5C518]" />
+                      <span>Admin Panel</span>
+                    </button>
+                  )}
                 </div>
               </div>
             )}
