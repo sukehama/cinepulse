@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   Play,
   TrendingUp,
@@ -58,7 +58,12 @@ export const DiscoverView: React.FC = () => {
     openUserProfile,
     fetchFriendWatchData,
     getCommunityUserScore,
+    watchPartyPreselectedUids,
+    clearWatchPartyPreselection,
+    communityMembers,
   } = useApp();
+
+  const watchPartySectionRef = useRef<HTMLElement | null>(null);
 
   const [filterType, setFilterType] = useState<'all' | 'continue' | 'movie' | 'tv' | 'top' | 'party'>('all');
   const [streamingFilter, setStreamingFilter] = useState<string>('all');
@@ -156,6 +161,20 @@ export const DiscoverView: React.FC = () => {
   useEffect(() => {
     setLogoStatus(spotlightLogoUrl ? 'loading' : 'error');
   }, [spotlight?.id, spotlightLogoUrl]);
+
+  // Consume Watch Party friend handoff from Taste Match modal
+  useEffect(() => {
+    if (!watchPartyPreselectedUids || watchPartyPreselectedUids.length === 0) return;
+    setFilterType('party');
+    setSelectedPartyFriendUids((prev) =>
+      Array.from(new Set([...prev, ...watchPartyPreselectedUids]))
+    );
+    clearWatchPartyPreselection();
+    const timer = setTimeout(() => {
+      watchPartySectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 120);
+    return () => clearTimeout(timer);
+  }, [watchPartyPreselectedUids]);
 
   // Fetch friend watchlists & watched sets whenever Watch Party participants change
   useEffect(() => {
@@ -459,10 +478,11 @@ export const DiscoverView: React.FC = () => {
               alt={spotlight.title}
               referrerPolicy="no-referrer"
               decoding="async"
-              className="absolute inset-0 w-full h-full object-cover object-center brightness-75"
+              className="absolute inset-0 w-full h-full object-cover object-center brightness-90"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-black via-black/75 to-black/25 sm:via-[#000000]/55 sm:to-transparent" />
-            <div className="hidden sm:block absolute inset-0 bg-gradient-to-r from-[#000000]/95 via-[#000000]/50 to-transparent" />
+            <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-black/75 via-45% to-black/35 pointer-events-none" />
+            <div className="absolute inset-0 bg-gradient-to-r from-[#09090B]/95 via-black/60 via-45% to-transparent pointer-events-none" />
+            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_72%_35%,rgba(0,0,0,0.08)_0%,rgba(0,0,0,0.52)_68%,rgba(9,9,11,0.88)_100%)] pointer-events-none" />
 
             {/* Top-Left Frosted-Glass Match Pill */}
             <div className="absolute top-4 left-4 sm:top-6 sm:left-10 z-10 flex flex-wrap items-center gap-2">
@@ -529,10 +549,16 @@ export const DiscoverView: React.FC = () => {
                 {spotlight.overview}
               </p>
 
-              <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
+              <div
+                className={`grid gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center sm:gap-3 ${
+                  !spotlightUnreleased
+                    ? 'grid-cols-[1.4fr_1fr_auto]'
+                    : 'grid-cols-[1.4fr_1fr]'
+                }`}
+              >
                 <button
                   onClick={() => openMediaDetail(spotlight)}
-                  className="h-11 px-4 sm:px-7 rounded-xl bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95 shadow-lg shadow-amber-500/15 whitespace-nowrap"
+                  className="h-11 px-3 sm:px-7 rounded-full sm:rounded-xl bg-[#FACC15] hover:bg-amber-400 text-black font-black text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95 shadow-lg shadow-amber-500/15 whitespace-nowrap min-w-0"
                 >
                   <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
                   <span>Details</span>
@@ -540,28 +566,34 @@ export const DiscoverView: React.FC = () => {
 
                 <button
                   onClick={() => toggleWatchlist(spotlight.id)}
-                  className={`h-11 px-4 sm:px-5 rounded-xl border backdrop-blur-md text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-95 ${
+                  className={`h-11 px-2.5 sm:px-5 rounded-full sm:rounded-xl border backdrop-blur-md text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-95 min-w-0 ${
                     spotlightInWatchlist
                       ? 'bg-[#F5C518]/20 border-[#F5C518] text-[#F5C518]'
                       : 'bg-black/75 hover:bg-white/[0.1] border-white/[0.18] text-white'
                   }`}
                 >
-                  <Bookmark className={`w-3.5 h-3.5 sm:w-4 sm:h-4 ${spotlightInWatchlist ? 'fill-current' : ''}`} />
-                  <span>
-                    {spotlightUnreleased
-                      ? spotlightInWatchlist
-                        ? 'Notify On Release ✓'
-                        : '+ Watchlist / Notify Me'
-                      : spotlightInWatchlist
-                      ? 'Watchlisted'
-                      : '+ Watchlist'}
+                  <Bookmark className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${spotlightInWatchlist ? 'fill-current' : ''}`} />
+                  <span className="truncate">
+                    {spotlightUnreleased ? (
+                      spotlightInWatchlist ? 'Notify ✓' : 'Notify Me'
+                    ) : spotlightInWatchlist ? (
+                      <>
+                        <span className="sm:hidden">Saved</span>
+                        <span className="hidden sm:inline">Watchlisted</span>
+                      </>
+                    ) : (
+                      <>
+                        <span className="sm:hidden">+ Watchlist</span>
+                        <span className="hidden sm:inline">+ Watchlist</span>
+                      </>
+                    )}
                   </span>
                 </button>
 
                 {!spotlightUnreleased && (
                   <button
                     onClick={() => openLogModal(spotlight)}
-                    className="h-11 px-4 sm:px-5 rounded-xl bg-black/75 hover:bg-white/[0.1] text-white font-semibold text-xs sm:text-sm border border-white/[0.18] backdrop-blur-md flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap active:scale-95"
+                    className="h-11 px-3.5 sm:px-5 rounded-full sm:rounded-xl bg-black/75 hover:bg-white/[0.1] text-white font-semibold text-xs sm:text-sm border border-white/[0.18] backdrop-blur-md flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap active:scale-95 shrink-0"
                   >
                     <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] text-[#F5C518] shrink-0" />
                     <span>Log</span>
@@ -750,7 +782,11 @@ export const DiscoverView: React.FC = () => {
       {/* ============================================================== */}
       {/* BROWSE ALL TITLES */}
       {/* ============================================================== */}
-      <section className="space-y-6 pt-6 border-t border-white/[0.08]">
+      <section
+        id="irl-watch-party"
+        ref={watchPartySectionRef}
+        className="space-y-6 pt-6 border-t border-white/[0.08]"
+      >
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight">
@@ -843,7 +879,7 @@ export const DiscoverView: React.FC = () => {
                 Sign In
               </button>
             </div>
-          ) : acceptedFriends.length === 0 ? (
+          ) : acceptedFriends.length === 0 && selectedPartyFriendUids.length === 0 ? (
             <div className="p-8 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center space-y-3">
               <Users className="w-8 h-8 text-[#F5C518] mx-auto" />
               <h3 className="text-base font-bold text-white">Add friends to start a Watch Party</h3>
@@ -877,7 +913,24 @@ export const DiscoverView: React.FC = () => {
                   )}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  {acceptedFriends.map((fr) => {
+                  {[
+                    ...acceptedFriends,
+                    ...selectedPartyFriendUids
+                      .filter((uid) => !acceptedFriends.some((af) => af.uid === uid))
+                      .map((uid) => {
+                        const foundMember = communityMembers.find((m) => m.uid === uid);
+                        return (
+                          foundMember || {
+                            uid,
+                            displayName: 'Watch Partner',
+                            handle: '@member',
+                            photoURL: `https://ui-avatars.com/api/?name=Member&background=18181b&color=F5C518`,
+                            bio: '',
+                            favoriteIds: [],
+                          }
+                        );
+                      }),
+                  ].map((fr) => {
                     const isSelected = selectedPartyFriendUids.includes(fr.uid);
                     return (
                       <button

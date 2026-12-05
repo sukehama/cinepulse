@@ -372,7 +372,12 @@ export const DiaryView: React.FC = () => {
                           {entry.userRating > 0 && (
                             <span className="inline-flex items-center gap-1 bg-[#F5C518]/15 border border-[#F5C518]/30 text-[#F5C518] px-2 py-0.5 rounded-full font-mono text-[11px] font-black tabular-nums">
                               <Star className="w-3 h-3 fill-current" />
-                              <span>{entry.userRating.toFixed(1)}</span>
+                              <span>
+                                {(entry.userRating > 5
+                                  ? entry.userRating / 2
+                                  : entry.userRating
+                                ).toFixed(1)}
+                              </span>
                             </span>
                           )}
 

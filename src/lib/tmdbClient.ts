@@ -120,6 +120,36 @@ export async function fetchOmdbRatingsClient(imdbId?: string): Promise<OmdbRatin
   }
 }
 
+export function normalizeProviderBaseName(rawName: string): string {
+  let name = String(rawName || '').trim();
+  // Strip Amazon/Apple TV/Roku channel, tier, and ads suffixes
+  name = name
+    .replace(/\s+(?:on\s+)?(?:amazon|apple\s*tv\+?|roku|youtube|google\s*play|fubo|philo|plex|sling|directv)(?:\s+premium)?\s+channel\b.*$/i, '')
+    .replace(/\s+channel\b.*$/i, '')
+    .replace(/\s+(?:standard|basic|premium|essential|plus)?\s*with\s+ads\b.*$/i, '')
+    .replace(/\s+ad[- ]free\b.*$/i, '')
+    .replace(/\s+essential\b.*$/i, '')
+    .trim();
+
+  const lower = name.toLowerCase();
+  if (lower === 'paramount plus' || lower.startsWith('paramount+')) return 'Paramount+';
+  if (lower === 'apple tv plus' || lower.startsWith('apple tv+')) return 'Apple TV+';
+  if (lower === 'disney plus' || lower.startsWith('disney+')) return 'Disney+';
+  if (lower === 'amazon prime video' || lower === 'amazon video') return 'Prime Video';
+  if (lower === 'hbo max' || lower === 'max') return 'Max';
+  if (lower.startsWith('peacock')) return 'Peacock';
+  if (lower.startsWith('netflix')) return 'Netflix';
+  if (lower.startsWith('hulu')) return 'Hulu';
+  if (lower.startsWith('amc+') || lower === 'amc plus') return 'AMC+';
+  if (lower.startsWith('mgm+') || lower === 'mgm plus' || lower === 'epix') return 'MGM+';
+  if (lower.startsWith('starz')) return 'Starz';
+  if (lower.startsWith('showtime')) return 'Showtime';
+  if (lower.startsWith('crunchyroll')) return 'Crunchyroll';
+  if (lower.startsWith('mubi')) return 'MUBI';
+  if (lower.startsWith('criterion')) return 'Criterion Channel';
+  return name || 'Provider';
+}
+
 function normalizeWatchProviders(rawProviders: any): WatchProvidersData | undefined {
   const results = rawProviders?.results;
   if (!results || typeof results !== 'object') return undefined;
@@ -135,15 +165,20 @@ function normalizeWatchProviders(rawProviders: any): WatchProvidersData | undefi
   const regionKey = results.US ? 'US' : results.CA ? 'CA' : results.GB ? 'GB' : undefined;
   const mapList = (arr: any): WatchProvider[] => {
     if (!Array.isArray(arr)) return [];
-    const seen = new Set<number>();
+    const seenIds = new Set<number>();
+    const seenNames = new Set<string>();
     const out: WatchProvider[] = [];
     for (const p of arr) {
       const pid = Number(p?.provider_id);
-      if (!pid || seen.has(pid)) continue;
-      seen.add(pid);
+      if (!pid || seenIds.has(pid)) continue;
+      const canonical = normalizeProviderBaseName(String(p.provider_name || 'Provider'));
+      const normKey = canonical.toLowerCase();
+      if (seenNames.has(normKey)) continue;
+      seenIds.add(pid);
+      seenNames.add(normKey);
       out.push({
         providerId: pid,
-        providerName: String(p.provider_name || 'Provider'),
+        providerName: canonical,
         logoUrl: buildTmdbProviderLogoUrl(p.logo_path),
       });
     }

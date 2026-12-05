@@ -18,6 +18,7 @@ import { AuthModal } from './components/AuthModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { Wrapped2026Modal } from './components/Wrapped2026Modal';
+import { LaunchSplash } from './components/LaunchSplash';
 
 const AppContent: React.FC = () => {
   const { currentView, currentUser } = useApp();
@@ -32,6 +33,9 @@ const AppContent: React.FC = () => {
         className="fixed inset-0 pointer-events-none transition-all duration-700 z-0"
         style={{ background: `var(--bg-gradient, ${fallbackBg})` }}
       />
+
+      {/* 1.2s Animated Cinema Launch Splash (once per session) */}
+      <LaunchSplash />
 
       {/* Top Minimal Navigation Bar */}
       <Navbar />

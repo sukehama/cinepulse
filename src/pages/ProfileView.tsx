@@ -247,41 +247,45 @@ export const ProfileView: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-center gap-2.5 shrink-0">
+          <div className="w-full md:w-auto flex items-center justify-center md:justify-end gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar shrink-0">
             {(appConfig.wrapped2026Enabled || isAdmin) && (
               <button
                 onClick={() => setWrappedModalOpen(true)}
-                className="py-2.5 px-4 bg-[#F5C518]/15 hover:bg-[#F5C518] text-[#F5C518] hover:text-black border border-[#F5C518]/40 font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all active:scale-95"
+                className="h-10 px-3 sm:px-4 rounded-full bg-[#F5C518]/15 hover:bg-[#F5C518] text-[#F5C518] hover:text-black border border-[#F5C518]/40 font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
               >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>2026 Wrapped</span>
+                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">Wrapped</span>
+                <span className="hidden sm:inline">2026 Wrapped</span>
               </button>
             )}
 
             {isAdmin && (
               <button
                 onClick={() => setAdminModalOpen(true)}
-                className="py-2.5 px-4 bg-black hover:bg-[#F5C518] text-[#F5C518] hover:text-black border border-[#F5C518] font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all active:scale-95"
+                className="h-10 px-3 sm:px-4 rounded-full bg-black hover:bg-[#F5C518] text-[#F5C518] hover:text-black border border-[#F5C518] font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
               >
-                <ShieldCheck className="w-3.5 h-3.5" />
-                <span>Admin Panel</span>
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span className="sm:hidden">Admin</span>
+                <span className="hidden sm:inline">Admin Panel</span>
               </button>
             )}
 
             <button
               onClick={() => setShowcaseModalOpen(true)}
-              className="py-2.5 px-4 bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-transform active:scale-95 shadow-lg shadow-amber-500/10"
+              className="h-10 px-3.5 sm:px-4 rounded-full bg-[#FACC15] hover:bg-amber-400 text-black font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-transform active:scale-95 shadow-lg shadow-amber-500/10"
             >
-              <Download className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>Export Showcase</span>
+              <Download className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+              <span className="sm:hidden">Share</span>
+              <span className="hidden sm:inline">Export Showcase</span>
             </button>
 
             <button
               onClick={() => setIsEditing(!isEditing)}
-              className="py-2.5 px-4 bg-white/[0.06] hover:bg-white/[0.12] text-white border border-white/[0.15] font-semibold text-xs flex items-center gap-2 transition-colors"
+              className="h-10 px-3 sm:px-4 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-white border border-white/[0.15] font-semibold text-[11px] sm:text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
-              <Edit3 className="w-3.5 h-3.5 text-[#F5C518]" />
-              <span>{isEditing ? 'Cancel Edit' : 'Edit Profile'}</span>
+              <Edit3 className="w-3.5 h-3.5 text-[#F5C518] shrink-0" />
+              <span className="sm:hidden">{isEditing ? 'Done' : 'Edit'}</span>
+              <span className="hidden sm:inline">{isEditing ? 'Cancel Edit' : 'Edit Profile'}</span>
             </button>
           </div>
         </div>
@@ -1028,8 +1032,12 @@ export const ProfileView: React.FC = () => {
                       {entry.mediaTitle}
                     </span>
                     {entry.userRating > 0 && (
-                      <span className="text-[10px] text-[#F5C518] font-mono">
-                        ★ {entry.userRating.toFixed(1)}
+                      <span className="text-[10px] text-[#F5C518] font-mono tabular-nums">
+                        ★{' '}
+                        {(entry.userRating > 5
+                          ? entry.userRating / 2
+                          : entry.userRating
+                        ).toFixed(1)}
                       </span>
                     )}
                   </div>

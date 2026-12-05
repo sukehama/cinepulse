@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { MediaItem } from '../types';
+import { isUnreleased } from '../lib/mediaStatus';
 
 export const ListsView: React.FC = () => {
   const {
@@ -380,10 +381,17 @@ export const ListsView: React.FC = () => {
                               <span>{media.releaseYear}</span>
                               <span>·</span>
                               <span>{media.mediaType === 'tv' ? 'SERIES' : 'FILM'}</span>
-                              <span>·</span>
-                              <span className="text-[#F5C518]">
-                                ★ {(media.imdbRating || media.rating).toFixed(1)}
-                              </span>
+                              {!isUnreleased(media) && (media.imdbRating || media.rating) > 0 && (
+                                <>
+                                  <span>·</span>
+                                  <span className="text-[#F5C518] tabular-nums">
+                                    ★{' '}
+                                    {(
+                                      Math.round(((media.imdbRating || media.rating) / 2) * 10) / 10
+                                    ).toFixed(1)}
+                                  </span>
+                                </>
+                              )}
                             </div>
                           </div>
                         </div>

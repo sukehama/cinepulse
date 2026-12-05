@@ -216,6 +216,7 @@ interface AppContextType {
     imdbId?: string;
     tmdbId?: number;
     rating?: number;
+    imdbRating?: number;
     voteCount?: number;
     releaseDate?: string;
     releaseYear?: number;
@@ -319,6 +320,9 @@ interface AppContextType {
   selectedMemberSeed: PublicMemberSummary | null;
   openUserProfile: (uid: string, seedSummary?: PublicMemberSummary) => void;
   closeUserProfile: () => void;
+  watchPartyPreselectedUids: string[];
+  openWatchPartyWithFriend: (friendUid: string) => void;
+  clearWatchPartyPreselection: () => void;
   fetchUserFullProfile: (uid: string) => Promise<MemberFullProfile | null>;
   toggleProfileLike: (targetUid: string) => Promise<{ liked: boolean; likesCount: number }>;
   fetchFriendWatchData: (friendUids: string[]) => Promise<Record<string, {
@@ -384,10 +388,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isWrappedModalOpen, setWrappedModalOpen] = useState(false);
   const [selectedMemberUid, setSelectedMemberUid] = useState<string | null>(null);
   const [selectedMemberSeed, setSelectedMemberSeed] = useState<PublicMemberSummary | null>(null);
+  const [watchPartyPreselectedUids, setWatchPartyPreselectedUids] = useState<string[]>([]);
+
+  const initialDeletedSeedIds = (() => {
+    try {
+      const saved = localStorage.getItem('cinepulse_deleted_seed_reviews');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed)) return parsed.map(String);
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return [] as string[];
+  })();
+
+  const deletedSeedIdsRef = useRef<Set<string>>(new Set(initialDeletedSeedIds));
+
   const [appConfig, setAppConfig] = useState<AppGlobalConfig>({
     wrapped2026Enabled: false,
     announcementBanner: '',
     announcementActive: false,
+    deletedSeedReviewIds: initialDeletedSeedIds,
   });
 
   const activeModalRequestIdRef = useRef(0);
@@ -511,17 +533,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [communityReviews, setCommunityReviews] = useState<CommunityReview[]>(() => {
+    const deletedSet = deletedSeedIdsRef.current;
     try {
       const saved = localStorage.getItem('cinepulse_reviews');
       if (saved) {
-        const parsed: CommunityReview[] = JSON.parse(saved);
+        const parsed: CommunityReview[] = JSON.parse(saved).filter(
+          (r: CommunityReview) => r && !deletedSet.has(r.id)
+        );
         const ids = new Set(parsed.map((r) => r.id));
-        return [...parsed, ...SEED_COMMUNITY_REVIEWS.filter((s) => !ids.has(s.id))];
+        return [
+          ...parsed,
+          ...SEED_COMMUNITY_REVIEWS.filter((s) => !ids.has(s.id) && !deletedSet.has(s.id)),
+        ];
       }
     } catch {
       // ignore
     }
-    return SEED_COMMUNITY_REVIEWS;
+    return SEED_COMMUNITY_REVIEWS.filter((s) => !deletedSet.has(s.id));
   });
 
   const [customPosters, setCustomPosters] = useState<Record<string, string>>(() => {
@@ -591,7 +619,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isAdmin = firebaseUser?.email === 'rogerstold@gmail.com';
 
-  // Listen to global appConfig (sitewide Wrapped 2026 toggle & announcement banner)
+  // Listen to global appConfig (sitewide Wrapped 2026 toggle, announcement banner & deleted seed reviews)
   useEffect(() => {
     const configRef = doc(db, 'appConfig', 'global');
     const unsubConfig = onSnapshot(
@@ -599,12 +627,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       (snap) => {
         if (snap.exists()) {
           const data = snap.data();
+          const remoteDeleted = Array.isArray(data.deletedSeedReviewIds)
+            ? data.deletedSeedReviewIds.map(String)
+            : [];
+          const mergedDeletedSet = new Set<string>([
+            ...Array.from(deletedSeedIdsRef.current),
+            ...remoteDeleted,
+          ]);
+          const mergedDeleted = Array.from(mergedDeletedSet);
+          deletedSeedIdsRef.current = mergedDeletedSet;
+          try {
+            localStorage.setItem('cinepulse_deleted_seed_reviews', JSON.stringify(mergedDeleted));
+          } catch {
+            // ignore storage errors
+          }
+
           setAppConfig({
             wrapped2026Enabled: Boolean(data.wrapped2026Enabled),
             announcementBanner: String(data.announcementBanner || ''),
             announcementActive: Boolean(data.announcementActive),
+            deletedSeedReviewIds: mergedDeleted,
             updatedAt: data.updatedAt ? String(data.updatedAt) : undefined,
           });
+
+          if (mergedDeletedSet.size > 0) {
+            setCommunityReviews((prev) => prev.filter((r) => !mergedDeletedSet.has(r.id)));
+          }
         }
       },
       () => {
@@ -935,8 +983,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           });
         });
         setCommunityReviews(() => {
-          const ids = new Set(cloudReviews.map((r) => r.id));
-          return [...cloudReviews, ...SEED_COMMUNITY_REVIEWS.filter((s) => !ids.has(s.id))];
+          const deletedSet = deletedSeedIdsRef.current;
+          const activeCloud = cloudReviews.filter((r) => !deletedSet.has(r.id));
+          const ids = new Set(activeCloud.map((r) => r.id));
+          return [
+            ...activeCloud,
+            ...SEED_COMMUNITY_REVIEWS.filter((s) => !ids.has(s.id) && !deletedSet.has(s.id)),
+          ];
         });
       },
       (error) => {
@@ -2358,6 +2411,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setSelectedMemberSeed(null);
   };
 
+  const openWatchPartyWithFriend = (friendUid: string) => {
+    if (!friendUid) return;
+    setWatchPartyPreselectedUids([friendUid]);
+    closeUserProfile();
+    setCurrentView('discover');
+  };
+
+  const clearWatchPartyPreselection = () => {
+    setWatchPartyPreselectedUids([]);
+  };
+
   const fetchUserFullProfile = async (uid: string): Promise<MemberFullProfile | null> => {
     if (!uid) return null;
     try {
@@ -2435,9 +2499,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       allHistory.sort((a, b) => (b.watchedAt || '').localeCompare(a.watchedAt || ''));
 
       const watchlistIds: string[] = [];
+      const watchlistItems: TopFourItem[] = [];
       watchlistSnap?.forEach((d) => {
         const data = d.data();
-        if (data.mediaId || d.id) watchlistIds.push(data.mediaId || d.id);
+        const mId = String(data.mediaId || d.id || '');
+        if (!mId) return;
+        watchlistIds.push(mId);
+        const found = getMediaById(mId);
+        const cleanType: MediaType =
+          data.type === 'series' || data.type === 'tv'
+            ? 'tv'
+            : found?.mediaType || 'movie';
+        watchlistItems.push({
+          id: mId,
+          ...(found?.imdbId ? { imdbId: found.imdbId } : {}),
+          ...(found?.tmdbId ? { tmdbId: found.tmdbId } : {}),
+          title: String(data.title || found?.title || mId),
+          mediaType: cleanType,
+          posterUrl: String(data.poster || found?.posterUrl || ''),
+          releaseYear: Number(data.year) || found?.releaseYear || 2024,
+        });
       });
 
       let likesCount = 0;
@@ -2459,6 +2540,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recentHistory: allHistory.slice(0, 10),
         allHistory,
         watchlistIds,
+        watchlistItems,
         likesCount,
         viewerLiked,
         stats: computeUserStats(allHistory, mediaList),
@@ -3533,9 +3615,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteReviewAdmin = async (reviewId: string) => {
     if (!isAdmin) return;
-    setCommunityReviews((prev) => prev.filter((r) => r.id !== reviewId));
+    deletedSeedIdsRef.current.add(reviewId);
+    const nextDeleted = Array.from(deletedSeedIdsRef.current);
     try {
-      await deleteDoc(doc(db, 'reviews', reviewId));
+      localStorage.setItem('cinepulse_deleted_seed_reviews', JSON.stringify(nextDeleted));
+    } catch {
+      // ignore storage errors
+    }
+
+    setCommunityReviews((prev) => {
+      const next = prev.filter((r) => r.id !== reviewId);
+      try {
+        localStorage.setItem('cinepulse_reviews', JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+
+    setAppConfig((prev) => ({
+      ...prev,
+      deletedSeedReviewIds: nextDeleted,
+      updatedAt: new Date().toISOString(),
+    }));
+
+    try {
+      await Promise.all([
+        setDoc(
+          doc(db, 'appConfig', 'global'),
+          {
+            deletedSeedReviewIds: nextDeleted,
+            updatedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        ),
+        deleteDoc(doc(db, 'reviews', reviewId)).catch(() => null),
+      ]);
     } catch (err) {
       handleFirestoreError(err, OperationType.DELETE, `reviews/${reviewId}`);
     }
@@ -3549,9 +3664,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         getCountFromServer(collection(db, 'reviews')).catch(() => null),
         getCountFromServer(collection(db, 'friendships')).catch(() => null),
       ]);
+      const cloudReviewsCount = rCount?.data().count ?? 0;
+      const visibleReviewsCount = communityReviews.filter(
+        (r) => !deletedSeedIdsRef.current.has(r.id)
+      ).length;
       return {
         totalUsers: uCount?.data().count || 0,
-        totalReviews: rCount?.data().count || communityReviews.length,
+        totalReviews: Math.max(cloudReviewsCount, visibleReviewsCount),
         totalFriendships: fCount?.data().count || 0,
       };
     } catch {
@@ -3568,17 +3687,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     imdbId?: string;
     tmdbId?: number;
     rating?: number;
+    imdbRating?: number;
     voteCount?: number;
     releaseDate?: string;
     releaseYear?: number;
     status?: string;
   }): number | undefined => {
-    const today = new Date().toISOString().split('T')[0];
-    const currentYear = new Date().getFullYear();
-    const st = (media.status || '').toLowerCase();
-    if (['planned', 'in production', 'post production', 'rumored'].includes(st)) return undefined;
-    if (media.releaseDate && media.releaseDate > today) return undefined;
-    if (!media.releaseDate && media.releaseYear && media.releaseYear > currentYear) return undefined;
+    if (isUnreleased(media)) return undefined;
 
     const aliases = getMediaAliases(media.id);
     if (media.imdbId) aliases.add(media.imdbId);
@@ -3599,8 +3714,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const avg = ratings.reduce((a, b) => a + b, 0) / ratings.length;
       return Math.round(avg * 10) / 10;
     }
-    if ((media.voteCount || 0) > 0 && (media.rating || 0) > 0) {
-      return Math.round(((media.rating || 0) / 2) * 10) / 10;
+    const baseTenScore =
+      media.rating && media.rating > 0
+        ? media.rating
+        : media.imdbRating && media.imdbRating > 0
+        ? media.imdbRating
+        : 0;
+    if (baseTenScore > 0) {
+      return Math.round((baseTenScore / 2) * 10) / 10;
     }
     return undefined;
   };
@@ -4113,6 +4234,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         selectedMemberSeed,
         openUserProfile,
         closeUserProfile,
+        watchPartyPreselectedUids,
+        openWatchPartyWithFriend,
+        clearWatchPartyPreselection,
         fetchUserFullProfile,
         toggleProfileLike,
         fetchFriendWatchData,

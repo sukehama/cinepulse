@@ -24,6 +24,8 @@ import {
   ChevronUp,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { WatchProvider } from '../types';
+import { normalizeProviderBaseName } from '../lib/tmdbClient';
 import { RatingStrip, isUnreleased } from './RatingBadges';
 import { PosterPickerModal } from './PosterPickerModal';
 
@@ -181,6 +183,7 @@ export const MediaDetailModal: React.FC = () => {
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
   const [isSynopsisExpanded, setIsSynopsisExpanded] = useState<boolean>(false);
   const [isFriendsRatedExpanded, setIsFriendsRatedExpanded] = useState<boolean>(false);
+  const [showAllProviders, setShowAllProviders] = useState<boolean>(false);
   const [logoStatus, setLogoStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
 
   // Movie inline 5-star scrubber state (movies only — TV uses calculated episode average)
@@ -222,6 +225,7 @@ export const MediaDetailModal: React.FC = () => {
     setFailedThumbs({});
     setIsSynopsisExpanded(false);
     setIsFriendsRatedExpanded(false);
+    setShowAllProviders(false);
     setShowReviewForm(false);
     setInlineHoverRating(null);
     setPoppedMovieStar(null);
@@ -1088,84 +1092,82 @@ export const MediaDetailModal: React.FC = () => {
               )}
             </div>
 
-            {/* Glassmorphic Where to Watch Section */}
-            {(selectedMedia.watchProviders || selectedMedia.hydrated) && (
-              <div className="px-5 sm:px-7 py-4 border-t border-white/[0.08] bg-white/[0.02] backdrop-blur-md">
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                  <div className="flex items-center gap-2">
-                    <Tv className="w-4 h-4 text-[#F5C518]" />
-                    <h3 className="text-xs sm:text-sm font-black text-white uppercase tracking-wider">
-                      Where to Watch
-                    </h3>
-                    {selectedMedia.watchProviders?.region && (
-                      <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.06] text-[#9BA1A6]">
-                        {selectedMedia.watchProviders.region}
-                      </span>
+            {/* Compact Single-Line Where to Watch Pill Row (Zero Bloat) */}
+            {(() => {
+              const wp = selectedMedia.watchProviders;
+              if (!wp) return null;
+              const deduped: Array<WatchProvider & { tier: 'Stream' | 'Rent' | 'Buy' }> = [];
+              const seenNames = new Set<string>();
+              const pushUnique = (list: WatchProvider[], tier: 'Stream' | 'Rent' | 'Buy') => {
+                for (const prov of list || []) {
+                  const canonical = normalizeProviderBaseName(prov.providerName);
+                  const key = canonical.toLowerCase();
+                  if (seenNames.has(key)) continue;
+                  seenNames.add(key);
+                  deduped.push({ ...prov, providerName: canonical, tier });
+                }
+              };
+              pushUnique(wp.flatrate, 'Stream');
+              pushUnique(wp.rent, 'Rent');
+              pushUnique(wp.buy, 'Buy');
+
+              if (deduped.length === 0) return null;
+
+              const visibleProviders = showAllProviders ? deduped : deduped.slice(0, 4);
+              const hiddenCount = Math.max(0, deduped.length - 4);
+
+              return (
+                <div className="px-5 sm:px-7 py-2.5 border-t border-white/[0.08] bg-white/[0.02]">
+                  <div
+                    className={`flex items-center gap-2 ${
+                      showAllProviders
+                        ? 'flex-wrap'
+                        : 'max-h-12 flex-nowrap overflow-x-auto no-scrollbar'
+                    }`}
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-[#9BA1A6] shrink-0">
+                      <Tv className="w-3.5 h-3.5 text-[#F5C518]" />
+                      <span className="hidden sm:inline">Where to Watch</span>
+                      <span className="sm:hidden">Watch</span>
+                    </span>
+
+                    {visibleProviders.map((prov) => (
+                      <a
+                        key={`${prov.tier}_${prov.providerId}_${prov.providerName}`}
+                        href={wp.link || '#'}
+                        target={wp.link ? '_blank' : undefined}
+                        rel={wp.link ? 'noopener noreferrer' : undefined}
+                        onClick={(e) => {
+                          if (!wp.link) e.preventDefault();
+                        }}
+                        title={`${prov.providerName} (${prov.tier})`}
+                        className="h-8 pl-1 pr-2.5 rounded-full bg-black/75 hover:bg-white/[0.08] border border-white/[0.12] hover:border-[#F5C518]/50 inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                      >
+                        <img
+                          src={prov.logoUrl}
+                          alt={prov.providerName}
+                          referrerPolicy="no-referrer"
+                          className="w-6 h-6 rounded-full object-cover shrink-0"
+                        />
+                        <span className="text-[11px] font-semibold text-white/95 whitespace-nowrap">
+                          {prov.providerName}
+                        </span>
+                      </a>
+                    ))}
+
+                    {hiddenCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => setShowAllProviders((prev) => !prev)}
+                        className="h-8 px-2.5 rounded-full bg-white/[0.06] hover:bg-[#F5C518] hover:text-black border border-white/[0.14] text-[11px] font-mono font-bold text-[#F5C518] shrink-0 transition-colors"
+                      >
+                        {showAllProviders ? 'Less' : `+${hiddenCount} more`}
+                      </button>
                     )}
                   </div>
-                  {selectedMedia.watchProviders?.link && (
-                    <a
-                      href={selectedMedia.watchProviders.link}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 text-[11px] font-bold text-[#F5C518] hover:text-amber-300 uppercase tracking-wider"
-                    >
-                      <span>View Watch Options</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
-                  )}
                 </div>
-
-                {selectedMedia.watchProviders &&
-                (selectedMedia.watchProviders.flatrate.length > 0 ||
-                  selectedMedia.watchProviders.rent.length > 0 ||
-                  selectedMedia.watchProviders.buy.length > 0) ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    {(
-                      [
-                        { label: 'Stream', items: selectedMedia.watchProviders.flatrate },
-                        { label: 'Rent', items: selectedMedia.watchProviders.rent },
-                        { label: 'Buy', items: selectedMedia.watchProviders.buy },
-                      ] as const
-                    )
-                      .filter((grp) => grp.items.length > 0)
-                      .map((grp) => (
-                        <div
-                          key={grp.label}
-                          className="p-3 rounded-xl bg-black/55 border border-white/[0.08] space-y-2"
-                        >
-                          <span className="text-[10px] font-black uppercase tracking-widest text-[#9BA1A6] block">
-                            {grp.label}
-                          </span>
-                          <div className="flex flex-wrap items-center gap-2">
-                            {grp.items.slice(0, 6).map((prov) => (
-                              <div
-                                key={`${grp.label}_${prov.providerId}`}
-                                title={prov.providerName}
-                                className="flex items-center gap-1.5 pr-2 rounded-lg bg-white/[0.04] border border-white/[0.08] overflow-hidden"
-                              >
-                                <img
-                                  src={prov.logoUrl}
-                                  alt={prov.providerName}
-                                  referrerPolicy="no-referrer"
-                                  className="w-8 h-8 rounded-l-lg object-cover shrink-0"
-                                />
-                                <span className="text-[11px] font-semibold text-white/90 truncate max-w-[92px]">
-                                  {prov.providerName}
-                                </span>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      ))}
-                  </div>
-                ) : (
-                  <p className="text-xs text-[#9BA1A6]">
-                    Streaming provider data unavailable for this region.
-                  </p>
-                )}
-              </div>
-            )}
+              );
+            })()}
 
             {/* Compact Horizontal Scrolling Cast Row (with Skeleton Loader while hydrating) */}
             {(!selectedMedia.hydrated && (!selectedMedia.cast || selectedMedia.cast.length === 0)) ? (

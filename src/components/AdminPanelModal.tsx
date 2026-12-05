@@ -94,8 +94,12 @@ export const AdminPanelModal: React.FC = () => {
   const handleDeleteReview = async (reviewId: string) => {
     await deleteReviewAdmin(reviewId);
     setMetrics((prev) =>
-      prev ? { ...prev, totalReviews: Math.max(0, prev.totalReviews - 1) } : prev
+      prev
+        ? { ...prev, totalReviews: Math.max(0, communityReviews.length - 1, prev.totalReviews - 1) }
+        : prev
     );
+    setStatusMessage('Review permanently deleted.');
+    setTimeout(() => setStatusMessage(null), 3000);
   };
 
   return (
@@ -162,7 +166,7 @@ export const AdminPanelModal: React.FC = () => {
                     <span>Reviews</span>
                   </div>
                   <span className="text-2xl font-black font-mono text-white tabular-nums mt-1 block">
-                    {metrics?.totalReviews ?? communityReviews.length}
+                    {metrics ? Math.max(metrics.totalReviews, communityReviews.length) : communityReviews.length}
                   </span>
                 </div>
                 <div className="p-4 rounded-xl bg-black border border-white/[0.1]">

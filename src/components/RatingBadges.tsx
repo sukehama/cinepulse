@@ -189,7 +189,7 @@ export const RatingStrip: React.FC<RatingStripProps> = ({
     <div
       className={`inline-flex items-center tabular-nums ${
         singleRow
-          ? 'gap-1.5 flex-nowrap whitespace-nowrap overflow-hidden w-full'
+          ? 'gap-1 flex-nowrap whitespace-nowrap overflow-x-auto no-scrollbar max-w-full'
           : 'gap-2.5 flex-wrap'
       } ${className}`}
     >

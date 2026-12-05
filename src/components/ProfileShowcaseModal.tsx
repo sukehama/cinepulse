@@ -3,6 +3,7 @@ import { X, Download, Check, Link2, RectangleHorizontal, RectangleVertical, Load
 import { useApp } from '../context/AppContext';
 import { MediaItem } from '../types';
 import { fetchMediaDetailsClient } from '../lib/tmdbClient';
+import { drawPlayPulseLogoCanvas } from './PlayPulseLogo';
 
 type CardRatio = '16:9' | '4:5';
 type CanvasDrawableImage = ImageBitmap | HTMLImageElement;
@@ -360,10 +361,11 @@ export const ProfileShowcaseModal: React.FC = () => {
 
     const padX = isPortrait ? 64 : 80;
 
-    // 3. Top Header: CinePulse Brand + Theme Tag
+    // 3. Top Header: Play-Pulse Vector Logo + CinePulse Brand + Theme Tag
+    drawPlayPulseLogoCanvas(ctx, padX, isPortrait ? 50 : 48, 38, 32, '#09090B');
     ctx.font = '900 24px "Outfit", sans-serif';
-    ctx.fillStyle = '#F5C518';
-    ctx.fillText('CINEPULSE', padX, isPortrait ? 78 : 76);
+    ctx.fillStyle = '#FACC15';
+    ctx.fillText('CINEPULSE', padX + 46, isPortrait ? 76 : 74);
 
     ctx.font = '600 15px "Plus Jakarta Sans", sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.55)';

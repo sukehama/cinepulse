@@ -1,6 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Film,
   Search,
   BookOpen,
   Bookmark,
@@ -15,6 +14,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { useApp, NavView } from '../context/AppContext';
+import { PlayPulseLogo } from './PlayPulseLogo';
 
 export const Navbar: React.FC = () => {
   const {
@@ -77,9 +77,10 @@ export const Navbar: React.FC = () => {
               className="flex items-center gap-2.5 sm:gap-3 text-left group transition-transform active:scale-95"
               aria-label="CinePulse Home"
             >
-              <div className="w-8 h-8 rounded-lg bg-[#F5C518] text-black flex items-center justify-center font-black shadow-lg shadow-amber-500/10 group-hover:bg-amber-400 transition-colors">
-                <Film className="w-4 h-4 fill-current stroke-[2.5]" />
-              </div>
+              <PlayPulseLogo
+                className="w-10 h-8 shrink-0 transition-transform duration-200 group-hover:scale-105"
+                cutoutColor="#000000"
+              />
               <div>
                 <span className="text-base sm:text-lg font-black tracking-tight text-white block leading-none">
                   CinePulse

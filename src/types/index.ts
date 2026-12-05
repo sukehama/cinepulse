@@ -262,6 +262,7 @@ export interface MemberFullProfile {
   recentHistory: WatchHistoryEntry[];
   allHistory: WatchHistoryEntry[];
   watchlistIds: string[];
+  watchlistItems?: TopFourItem[];
   likesCount: number;
   viewerLiked: boolean;
   stats: {
@@ -276,6 +277,7 @@ export interface AppGlobalConfig {
   wrapped2026Enabled: boolean;
   announcementBanner: string;
   announcementActive: boolean;
+  deletedSeedReviewIds?: string[];
   updatedAt?: string;
 }
 

@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <rect width="120" height="120" rx="28" fill="#121212" />
+  <g transform="translate(0, 10)">
+    <path
+      d="M 38 22 Q 38 10 48.4 16 L 97.6 44 Q 108 50 97.6 56 L 48.4 84 Q 38 90 38 78 Z"
+      fill="#FACC15"
+    />
+    <path
+      d="M 12 50 L 38.2 50"
+      stroke="#FACC15"
+      stroke-width="5.4"
+      stroke-linecap="round"
+    />
+    <path
+      d="M 37.8 50 L 46 50 L 50.5 43.5 L 54.5 52.5 L 60.5 29.5 L 67.5 70.5 L 73.5 41.5 L 77.5 50 L 89 50"
+      stroke="#121212"
+      stroke-width="5.4"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    />
+  </g>
+</svg>
