@@ -222,11 +222,23 @@ export interface UserProfile {
   avatarUrl: string;
   bannerUrl: string;
   bio: string;
+  isPro?: boolean;
+  tier?: 'free' | 'plus';
+  streakDays?: number;
+  lastLoggedDate?: string;
+  streakShields?: number;
   themeGradient: {
     name: string;
     from: string;
     via?: string;
     to: string;
+    bgPrimary?: string;
+    bgCard?: string;
+    bgElevated?: string;
+    accentPrimary?: string;
+    accentGlow?: string;
+    borderSubtle?: string;
+    cardBlur?: string;
   };
   favoriteFourIds: string[]; // 4 media IDs
   topFour?: TopFourItem[];

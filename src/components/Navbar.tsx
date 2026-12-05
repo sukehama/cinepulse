@@ -12,9 +12,11 @@ import {
   Sliders,
   ShieldCheck,
   Sparkles,
+  Flame,
 } from 'lucide-react';
 import { useApp, NavView } from '../context/AppContext';
 import { PlayPulseLogo } from './PlayPulseLogo';
+import { HeartbeatPulseSvg } from './HeartbeatPulseSvg';
 
 export const Navbar: React.FC = () => {
   const {
@@ -75,7 +77,7 @@ export const Navbar: React.FC = () => {
             <button
               onClick={() => setCurrentView('discover')}
               className="flex items-center gap-2.5 sm:gap-3 text-left group transition-transform active:scale-95"
-              aria-label="CinePulse Home"
+              aria-label="Pulse Home"
             >
               <PlayPulseLogo
                 className="w-10 h-8 shrink-0 transition-transform duration-200 group-hover:scale-105"
@@ -83,7 +85,7 @@ export const Navbar: React.FC = () => {
               />
               <div>
                 <span className="text-base sm:text-lg font-black tracking-tight text-white block leading-none">
-                  CinePulse
+                  Pulse
                 </span>
                 <span className="text-[9px] sm:text-[10px] text-[#9BA1A6] font-semibold tracking-wider uppercase block mt-0.5">
                   FILM &amp; TV TRACKER
@@ -124,8 +126,13 @@ export const Navbar: React.FC = () => {
             })}
           </nav>
 
-          {/* RIGHT: COMPACT MOBILE LISTS ICON + PROFILE AVATAR & DROPDOWN */}
-          <div className="flex items-center gap-2 shrink-0" ref={dropdownRef}>
+          {/* RIGHT: COMPACT MOBILE LISTS ICON + STREAK BADGE + PROFILE AVATAR & DROPDOWN */}
+          <div className="flex items-center gap-2.5 shrink-0" ref={dropdownRef}>
+            <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.1] text-xs font-mono font-bold text-[#FACC15]" title={`${currentUser.streakDays || 1}-day Daily Pulse Streak`}>
+              <HeartbeatPulseSvg streak={currentUser.streakDays || 1} className="w-5 h-4 text-[#FACC15]" />
+              <span>{currentUser.streakDays || 1}d</span>
+            </div>
+
             {/* Mobile-only compact Lists shortcut */}
             <button
               onClick={() => setCurrentView('lists')}
@@ -133,13 +140,13 @@ export const Navbar: React.FC = () => {
               title="Curated Lists"
               className={`md:hidden relative w-9 h-9 rounded-full flex items-center justify-center border transition-all active:scale-95 ${
                 currentView === 'lists'
-                  ? 'bg-[#F5C518] border-[#F5C518] text-black shadow-[0_0_12px_rgba(245,197,24,0.35)]'
+                  ? 'bg-[#FACC15] border-[#FACC15] text-black shadow-[0_0_12px_rgba(250,204,21,0.35)]'
                   : 'bg-[#0a0a0c] border-white/[0.12] text-[#9BA1A6] hover:text-white'
               }`}
             >
               <ListOrdered className="w-4 h-4" />
               {customLists.length > 0 && currentView !== 'lists' && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#F5C518] text-black font-mono font-black text-[9px] flex items-center justify-center">
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-[#FACC15] text-black font-mono font-black text-[9px] flex items-center justify-center">
                   {customLists.length}
                 </span>
               )}
@@ -148,7 +155,7 @@ export const Navbar: React.FC = () => {
             <div className="relative">
               <button
                 onClick={() => setIsProfileDropdownOpen(!isProfileDropdownOpen)}
-                className="relative flex items-center gap-1.5 sm:gap-2 p-1 pr-2 rounded-full border border-white/[0.12] hover:border-[#F5C518] transition-all duration-200 group active:scale-95 bg-[#0a0a0c]"
+                className="relative flex items-center gap-1.5 sm:gap-2 p-1 pr-2 rounded-full border border-white/[0.12] hover:border-[#FACC15] transition-all duration-200 group active:scale-95 bg-[#0a0a0c]"
                 aria-label="User Account Menu"
                 aria-expanded={isProfileDropdownOpen}
               >

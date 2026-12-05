@@ -1,7 +1,6 @@
 {
-  "id": "/",
-  "name": "CinePulse - Film & TV Tracker",
-  "short_name": "CinePulse",
+  "name": "Pulse - Film & TV Tracker",
+  "short_name": "Pulse",
   "description": "Cross-platform movie and TV tracking app with Stremio, Trakt, Letterboxd, and social cinema discovery.",
   "start_url": "/",
   "scope": "/",

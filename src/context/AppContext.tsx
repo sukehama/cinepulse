@@ -608,16 +608,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [watchHistory, mediaList]
   );
 
-  const currentUser: UserProfile = useMemo(
-    () => ({
+  const currentUser: UserProfile = useMemo(() => {
+    const isRog = rawUser.email === 'rogerstold@gmail.com' || firebaseUser?.email === 'rogerstold@gmail.com';
+    return {
       ...rawUser,
+      isPro: isRog ? true : (rawUser.isPro ?? false),
+      tier: isRog ? 'plus' : (rawUser.tier ?? 'free'),
+      streakDays: rawUser.streakDays || 1,
+      streakShields: isRog ? 3 : (rawUser.streakShields ?? 1),
       customPosters,
       stats: computedStats,
-    }),
-    [rawUser, customPosters, computedStats]
-  );
+    };
+  }, [rawUser, customPosters, computedStats, firebaseUser?.email]);
 
-  const isAdmin = firebaseUser?.email === 'rogerstold@gmail.com';
+  const isAdmin = firebaseUser?.email === 'rogerstold@gmail.com' || currentUser.email === 'rogerstold@gmail.com';
 
   // Listen to global appConfig (sitewide Wrapped 2026 toggle, announcement banner & deleted seed reviews)
   useEffect(() => {
@@ -3713,15 +3717,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (ratings.length > 0) {
       const avg = ratings.reduce((a, b) => a + b, 0) / ratings.length;
       return Math.round(avg * 10) / 10;
-    }
-    const baseTenScore =
-      media.rating && media.rating > 0
-        ? media.rating
-        : media.imdbRating && media.imdbRating > 0
-        ? media.imdbRating
-        : 0;
-    if (baseTenScore > 0) {
-      return Math.round((baseTenScore / 2) * 10) / 10;
     }
     return undefined;
   };

@@ -121,7 +121,7 @@ export const LaunchSplash: React.FC<LaunchSplashProps> = ({ onComplete }) => {
           className="text-center"
         >
           <span className="text-xl sm:text-2xl font-black tracking-tight text-white block leading-none">
-            CinePulse
+            Pulse
           </span>
           <span className="text-[10px] font-semibold tracking-[0.26em] uppercase text-[#FACC15]/85 block mt-1.5">
             Film &amp; Series Archive
