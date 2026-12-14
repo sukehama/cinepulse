@@ -152,31 +152,87 @@ export const DEFAULT_THEME_GRADIENT: UserProfile['themeGradient'] = {
   cardBlur: '16px',
 };
 
+function hexToRgba(hex: string, alpha: number): string {
+  const clean = hex.replace('#', '').trim();
+  if (clean.length === 3) {
+    const r = parseInt(clean[0] + clean[0], 16);
+    const g = parseInt(clean[1] + clean[1], 16);
+    const b = parseInt(clean[2] + clean[2], 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+  } else if (clean.length === 6) {
+    const r = parseInt(clean.slice(0, 2), 16);
+    const g = parseInt(clean.slice(2, 4), 16);
+    const b = parseInt(clean.slice(4, 6), 16);
+    if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+      return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+    }
+  }
+  return `rgba(250, 204, 21, ${alpha})`;
+}
+
 export function buildCssGradient(gradient?: UserProfile['themeGradient']): string {
   const from = gradient?.from || DEFAULT_THEME_GRADIENT.from;
   const via = gradient?.via || from;
-  const to = gradient?.to || '#000000';
-  return `radial-gradient(ellipse 95% 55% at 50% -10%, ${from}aa 0%, ${via}48 45%, transparent 78%), linear-gradient(180deg, ${from}38 0%, ${to} 68%, #000000 100%)`;
+  const to = gradient?.to || gradient?.bgPrimary || '#000000';
+  const canvas = gradient?.bgPrimary || '#09090b';
+  return `radial-gradient(ellipse 95% 58% at 50% -10%, ${from}cc 0%, ${via}66 44%, transparent 78%), linear-gradient(180deg, ${from}42 0%, ${to} 64%, ${canvas} 100%)`;
 }
 
 export function serializeThemeGradient(gradient: UserProfile['themeGradient']): string {
   if (gradient.name === 'Custom Studio' || !THEME_PRESETS.some((p) => p.name === gradient.name)) {
-    return `Custom Studio|${gradient.from}|${gradient.via || gradient.from}|${gradient.to}|${gradient.bgPrimary || ''}|${gradient.accentPrimary || ''}`;
+    const from = gradient.from || '#172554';
+    const via = gradient.via || from;
+    const to = gradient.to || '#000000';
+    const bg = gradient.bgPrimary || '#09090b';
+    const card = gradient.bgCard || '#121216';
+    const elev = gradient.bgElevated || '#18181c';
+    const acc = gradient.accentPrimary || '#FACC15';
+    const blur = (gradient.cardBlur || '16px').replace(/[^0-9]/g, '') || '16';
+    const compact = `CS|${from}|${via}|${to}|${bg}|${card}|${elev}|${acc}|${blur}`;
+    return compact.slice(0, 100);
   }
   return gradient.name;
 }
 
 export function parseThemeGradient(stored?: string | null): UserProfile['themeGradient'] {
   if (!stored) return DEFAULT_THEME_GRADIENT;
-  if (stored.startsWith('Custom Studio|')) {
+  if (stored.startsWith('CS|')) {
     const parts = stored.split('|');
+    const accent = parts[7] || '#FACC15';
+    const bgCard = parts[5] || '#121216';
+    const bgElevated = parts[6] || '#18181c';
+    const blurNum = parts[8] || '16';
     return {
       name: 'Custom Studio',
       from: parts[1] || '#172554',
       via: parts[2] || '#312e81',
       to: parts[3] || '#000000',
       bgPrimary: parts[4] || '#09090b',
-      accentPrimary: parts[5] || '#FACC15',
+      bgCard,
+      bgElevated,
+      accentPrimary: accent,
+      accentGlow: hexToRgba(accent, 0.28),
+      borderSubtle: hexToRgba(accent, 0.22),
+      cardBlur: `${blurNum}px`,
+    };
+  }
+  if (stored.startsWith('Custom Studio|')) {
+    const parts = stored.split('|');
+    const accent = parts[5] || '#FACC15';
+    return {
+      name: 'Custom Studio',
+      from: parts[1] || '#172554',
+      via: parts[2] || '#312e81',
+      to: parts[3] || '#000000',
+      bgPrimary: parts[4] || '#09090b',
+      bgCard: parts[4] || '#121216',
+      bgElevated: '#18181c',
+      accentPrimary: accent,
+      accentGlow: hexToRgba(accent, 0.26),
+      borderSubtle: hexToRgba(accent, 0.2),
+      cardBlur: '16px',
     };
   }
   const found = THEME_PRESETS.find((p) => p.name === stored);

@@ -702,6 +702,16 @@ export async function fetchSeasonEpisodesClient(
             typeof ep.vote_average === 'number' && ep.vote_average > 0
               ? Math.round(ep.vote_average * 10) / 10
               : undefined,
+          guestStars: Array.isArray(ep.guest_stars)
+            ? ep.guest_stars.slice(0, 8).map((gs: any) => ({
+                id: gs.id,
+                name: gs.name || 'Guest Cast',
+                character: gs.character || 'Guest Role',
+                photoUrl: gs.profile_path
+                  ? `https://image.tmdb.org/t/p/w185${gs.profile_path}`
+                  : buildAvatarFallback(gs.name || 'Guest'),
+              }))
+            : undefined,
         }));
         if (episodes.length > 0) {
           setCached(cacheKey, episodes, 1000 * 60 * 30);

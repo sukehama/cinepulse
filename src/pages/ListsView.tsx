@@ -86,7 +86,7 @@ export const ListsView: React.FC = () => {
 
         <button
           onClick={() => setShowCreateForm(!showCreateForm)}
-          className="py-2.5 px-5 bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-transform active:scale-95 self-start sm:self-auto"
+          className="py-2.5 px-5 bg-[var(--accent)] hover:brightness-110 text-black font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95 self-start sm:self-auto"
         >
           <Plus className="w-4 h-4 stroke-[3]" />
           <span>{showCreateForm ? 'Close Form' : 'Create New List'}</span>
@@ -97,7 +97,7 @@ export const ListsView: React.FC = () => {
       {showCreateForm && (
         <form
           onSubmit={handleCreateList}
-          className="p-5 bg-[#0a0a0c] border border-[#F5C518]/40 space-y-4 view-enter"
+          className="p-5 bg-[var(--bg-card)] border border-[var(--accent)]/40 space-y-4 view-enter"
         >
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
@@ -110,7 +110,7 @@ export const ListsView: React.FC = () => {
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
                 placeholder="e.g. Top 10 Sci-Fi Masterpieces of the Decade"
-                className="w-full px-3 py-2 bg-black border border-white/[0.15] text-sm text-white focus:outline-none focus:border-[#F5C518]"
+                className="w-full px-3 py-2 bg-black border border-[var(--border-color)] text-sm text-white focus:outline-none focus:border-[var(--accent)]"
               />
             </div>
 
@@ -124,8 +124,8 @@ export const ListsView: React.FC = () => {
                   onClick={() => setIsRanked(true)}
                   className={`py-2 px-3 border text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors ${
                     isRanked
-                      ? 'bg-[#F5C518] text-black border-[#F5C518]'
-                      : 'bg-black text-[#9BA1A6] border-white/[0.12] hover:text-white'
+                      ? 'bg-[var(--accent)] text-black border-[var(--accent)]'
+                      : 'bg-black text-[#9BA1A6] border-[var(--border-color)] hover:text-white'
                   }`}
                 >
                   <Hash className="w-3.5 h-3.5" />
@@ -136,8 +136,8 @@ export const ListsView: React.FC = () => {
                   onClick={() => setIsRanked(false)}
                   className={`py-2 px-3 border text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors ${
                     !isRanked
-                      ? 'bg-[#F5C518] text-black border-[#F5C518]'
-                      : 'bg-black text-[#9BA1A6] border-white/[0.12] hover:text-white'
+                      ? 'bg-[var(--accent)] text-black border-[var(--accent)]'
+                      : 'bg-black text-[#9BA1A6] border-[var(--border-color)] hover:text-white'
                   }`}
                 >
                   <Layers className="w-3.5 h-3.5" />
@@ -156,7 +156,7 @@ export const ListsView: React.FC = () => {
               onChange={(e) => setDescription(e.target.value)}
               rows={2}
               placeholder="What ties these films or series together?"
-              className="w-full px-3 py-2 bg-black border border-white/[0.15] text-xs text-white focus:outline-none focus:border-[#F5C518] resize-none"
+              className="w-full px-3 py-2 bg-black border border-[var(--border-color)] text-xs text-white focus:outline-none focus:border-[var(--accent)] resize-none"
             />
           </div>
 
@@ -170,7 +170,7 @@ export const ListsView: React.FC = () => {
             </button>
             <button
               type="submit"
-              className="px-6 py-2 bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider"
+              className="px-6 py-2 bg-[var(--accent)] hover:brightness-110 text-black text-xs font-black uppercase tracking-wider"
             >
               Create List
             </button>
@@ -180,7 +180,7 @@ export const ListsView: React.FC = () => {
 
       {/* Lists Layout */}
       {customLists.length === 0 ? (
-        <div className="p-16 bg-[#0a0a0c] border border-white/[0.08] text-center flex flex-col items-center">
+        <div className="p-16 bg-[var(--bg-card)] border border-[var(--border-color)] text-center flex flex-col items-center">
           <ListOrdered className="w-10 h-10 text-white/20 mb-3" />
           <h3 className="text-base font-bold text-white uppercase tracking-tight">
             No custom lists yet
@@ -190,7 +190,7 @@ export const ListsView: React.FC = () => {
           </p>
           <button
             onClick={() => setShowCreateForm(true)}
-            className="py-2.5 px-6 bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider flex items-center gap-2"
+            className="py-2.5 px-6 bg-[var(--accent)] hover:brightness-110 text-black text-xs font-black uppercase tracking-wider flex items-center gap-2"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
             <span>Create Your First List</span>
@@ -208,8 +208,8 @@ export const ListsView: React.FC = () => {
                   onClick={() => setActiveListId(list.id)}
                   className={`p-4 border cursor-pointer transition-all ${
                     isSelected
-                      ? 'bg-black border-[#F5C518]'
-                      : 'bg-[#0a0a0c] border-white/[0.08] hover:border-white/[0.24]'
+                      ? 'bg-[var(--bg-elevated)] border-[var(--accent)]'
+                      : 'bg-[var(--bg-card)] border-[var(--border-color)] hover:border-white/[0.24]'
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -218,7 +218,7 @@ export const ListsView: React.FC = () => {
                         <span
                           className={`text-[10px] font-black uppercase tracking-wider px-1.5 py-0.5 border ${
                             list.isRanked
-                              ? 'bg-[#F5C518]/15 text-[#F5C518] border-[#F5C518]/30'
+                              ? 'bg-[var(--accent)]/15 text-[var(--accent)] border-[var(--accent)]/35'
                               : 'bg-white/[0.05] text-[#9BA1A6] border-white/[0.1]'
                           }`}
                         >
@@ -255,10 +255,10 @@ export const ListsView: React.FC = () => {
 
           {/* Right Pane: Selected List Contents + Add Search */}
           {selectedList && (
-            <div className="lg:col-span-8 p-5 bg-[#0a0a0c] border border-white/[0.08] space-y-5">
-              <div className="border-b border-white/[0.08] pb-4">
+            <div className="lg:col-span-8 p-5 bg-[var(--bg-card)] border border-[var(--border-color)] space-y-5 transition-colors">
+              <div className="border-b border-[var(--border-color)] pb-4">
                 <div className="flex items-center gap-2 mb-1">
-                  <span className="text-[10px] font-black uppercase tracking-widest text-[#F5C518]">
+                  <span className="text-[10px] font-black uppercase tracking-widest text-[var(--accent)]">
                     {selectedList.isRanked ? 'Ranked Countdown' : 'Collection'}
                   </span>
                   <span className="text-white/20">·</span>
@@ -282,7 +282,7 @@ export const ListsView: React.FC = () => {
                   value={addQuery}
                   onChange={(e) => handleSearchToAdd(e.target.value)}
                   placeholder="Search any movie or series to add to this list..."
-                  className="w-full pl-9 pr-9 py-2.5 bg-black border border-white/[0.15] text-xs text-white focus:outline-none focus:border-[#F5C518]"
+                  className="w-full pl-9 pr-9 py-2.5 bg-[var(--bg-canvas)] border border-[var(--border-color)] text-xs text-white focus:outline-none focus:border-[var(--accent)]"
                 />
                 {addQuery && (
                   <button
@@ -297,7 +297,7 @@ export const ListsView: React.FC = () => {
                 )}
 
                 {addQuery.trim() && liveMatches.length > 0 && (
-                  <div className="mt-2 bg-black border border-white/[0.15] divide-y divide-white/[0.06] max-h-60 overflow-y-auto">
+                  <div className="mt-2 bg-[var(--bg-elevated)] border border-[var(--border-color)] divide-y divide-white/[0.06] max-h-60 overflow-y-auto">
                     {liveMatches.map((m) => {
                       const alreadyIn = selectedList.mediaIds.includes(m.id);
                       return (
@@ -329,7 +329,7 @@ export const ListsView: React.FC = () => {
                               setAddQuery('');
                               setLiveMatches([]);
                             }}
-                            className="px-3 py-1 bg-[#F5C518] disabled:bg-white/[0.08] disabled:text-[#9BA1A6] text-black text-[11px] font-black uppercase tracking-wider shrink-0"
+                            className="px-3 py-1 bg-[var(--accent)] disabled:bg-white/[0.08] disabled:text-[#9BA1A6] text-black text-[11px] font-black uppercase tracking-wider shrink-0"
                           >
                             {alreadyIn ? 'Added' : '+ Add'}
                           </button>
@@ -342,7 +342,7 @@ export const ListsView: React.FC = () => {
 
               {/* List Entries */}
               {selectedList.mediaIds.length === 0 ? (
-                <div className="p-8 bg-black/40 border border-dashed border-white/[0.1] text-center">
+                <div className="p-8 bg-[var(--bg-canvas)]/50 border border-dashed border-[var(--border-color)] text-center">
                   <Film className="w-7 h-7 text-[#9BA1A6]/40 mx-auto mb-2" />
                   <p className="text-xs text-[#9BA1A6]">
                     Use the search bar above to add films or TV series to this list.
@@ -356,14 +356,14 @@ export const ListsView: React.FC = () => {
                     return (
                       <div
                         key={`${selectedList.id}_${mediaId}`}
-                        className="flex items-center justify-between gap-3 p-3 bg-black border border-white/[0.08] hover:border-white/[0.2] transition-colors"
+                        className="flex items-center justify-between gap-3 p-3 bg-[var(--bg-canvas)] border border-[var(--border-color)] hover:border-[var(--accent)]/60 transition-colors"
                       >
                         <div
                           onClick={() => fetchAndOpenMediaById(media.id, media.mediaType)}
                           className="flex items-center gap-3.5 min-w-0 flex-1 cursor-pointer"
                         >
                           {selectedList.isRanked && (
-                            <span className="w-7 text-center font-mono font-black text-base text-[#F5C518] shrink-0 tabular-nums">
+                            <span className="w-7 text-center font-mono font-black text-base text-[var(--accent)] shrink-0 tabular-nums">
                               #{index + 1}
                             </span>
                           )}
@@ -371,10 +371,10 @@ export const ListsView: React.FC = () => {
                             src={media.posterUrl}
                             alt={media.title}
                             referrerPolicy="no-referrer"
-                            className="w-10 h-15 aspect-[2/3] object-cover bg-neutral-900 border border-white/[0.1] shrink-0"
+                            className="w-10 h-15 aspect-[2/3] object-cover bg-neutral-900 border border-[var(--border-color)] shrink-0"
                           />
                           <div className="min-w-0">
-                            <h5 className="text-sm font-bold text-white truncate hover:text-[#F5C518]">
+                            <h5 className="text-sm font-bold text-white truncate hover:text-[var(--accent)]">
                               {media.title}
                             </h5>
                             <div className="flex items-center gap-2 text-[11px] text-[#9BA1A6] font-mono">
@@ -384,7 +384,7 @@ export const ListsView: React.FC = () => {
                               {!isUnreleased(media) && (media.imdbRating || media.rating) > 0 && (
                                 <>
                                   <span>·</span>
-                                  <span className="text-[#F5C518] tabular-nums">
+                                  <span className="text-[var(--accent)] tabular-nums">
                                     ★{' '}
                                     {(
                                       Math.round(((media.imdbRating || media.rating) / 2) * 10) / 10

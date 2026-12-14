@@ -217,7 +217,7 @@ export const DiaryView: React.FC = () => {
 
         <button
           onClick={() => openLogModal()}
-          className="py-2.5 px-5 bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-transform active:scale-95 shadow-lg shadow-amber-500/10 self-start sm:self-auto"
+          className="py-2.5 px-5 bg-[var(--accent)] hover:brightness-110 text-black font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95 shadow-lg self-start sm:self-auto"
         >
           <Plus className="w-4 h-4 stroke-[3]" />
           <span>Log Watched</span>
@@ -225,7 +225,7 @@ export const DiaryView: React.FC = () => {
       </div>
 
       {/* Media Filter Pills & Sort Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-[#0a0a0c] border border-white/[0.08]">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-3 bg-[var(--bg-card)] border border-[var(--border-color)] transition-colors">
         <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full">
           {(
             [
@@ -241,8 +241,8 @@ export const DiaryView: React.FC = () => {
               onClick={() => setMediaFilter(f.id)}
               className={`px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
                 mediaFilter === f.id
-                  ? 'bg-[#F5C518] text-black'
-                  : 'bg-white/[0.04] text-[#9BA1A6] hover:text-white border border-white/[0.06]'
+                  ? 'bg-[var(--accent)] text-black'
+                  : 'bg-white/[0.04] text-[#9BA1A6] hover:text-white border border-[var(--border-color)]'
               }`}
             >
               {f.label}
@@ -256,7 +256,7 @@ export const DiaryView: React.FC = () => {
           <select
             value={sortBy}
             onChange={(e) => setSortBy(e.target.value as DiarySort)}
-            className="bg-black border border-white/[0.12] text-white px-2.5 py-1 text-xs focus:outline-none focus:border-[#F5C518]"
+            className="bg-black border border-[var(--border-color)] text-white px-2.5 py-1 text-xs focus:outline-none focus:border-[var(--accent)]"
           >
             <option value="date-desc">Date Watched (Newest)</option>
             <option value="date-asc">Date Watched (Oldest)</option>
@@ -271,16 +271,16 @@ export const DiaryView: React.FC = () => {
         <div className="space-y-6">
           {groupedSections.map((group) => (
             <section key={group.key} className="space-y-2">
-              <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
-                <h3 className="text-xs font-black text-[#F5C518] tracking-[0.18em] uppercase font-mono">
+              <div className="flex items-center justify-between border-b border-[var(--border-color)] pb-2">
+                <h3 className="text-xs font-black text-[var(--accent)] tracking-[0.18em] uppercase font-mono">
                   {group.label}
                 </h3>
-                <span className="text-[11px] font-mono text-[#9BA1A6]">
+                <span className="text-[11px] font-mono text-[#9BA1A6] tabular-nums">
                   {group.entries.length} {group.entries.length === 1 ? 'log' : 'logs'}
                 </span>
               </div>
 
-              <div className="divide-y divide-white/[0.06] bg-[#0a0a0c] border border-white/[0.08]">
+              <div className="divide-y divide-white/[0.06] bg-[var(--bg-card)] border border-[var(--border-color)] transition-colors">
                 {group.entries.map((entry) => {
                   const { day } = parseDateParts(entry.watchedAt);
                   const { cleanTitle, episodeLine } = formatShowTitleAndEpisode(entry);
@@ -294,7 +294,7 @@ export const DiaryView: React.FC = () => {
                       <div className="flex items-center gap-3 px-3 sm:px-4 py-2.5">
                         {/* Day Badge */}
                         <div className="w-9 shrink-0 text-center">
-                          <span className="inline-flex items-center justify-center w-8 h-8 bg-black border border-white/[0.1] text-white font-mono font-black text-xs tabular-nums">
+                          <span className="inline-flex items-center justify-center w-8 h-8 bg-black border border-[var(--border-color)] text-white font-mono font-black text-xs tabular-nums">
                             {day}
                           </span>
                         </div>
@@ -319,7 +319,7 @@ export const DiaryView: React.FC = () => {
 
                           <div className="min-w-0 flex-1">
                             <div className="flex items-baseline gap-1.5 min-w-0">
-                              <h4 className="text-sm font-bold text-white truncate group-hover:text-[#F5C518] transition-colors">
+                              <h4 className="text-sm font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
                                 {cleanTitle}
                               </h4>
                               <span className="text-[11px] text-[#9BA1A6] font-mono shrink-0">
@@ -328,7 +328,7 @@ export const DiaryView: React.FC = () => {
                             </div>
 
                             {episodeLine && (
-                              <p className="text-[11px] font-mono font-semibold text-[#F5C518] truncate mt-0.5">
+                              <p className="text-[11px] font-mono font-semibold text-[var(--accent)] truncate mt-0.5">
                                 {episodeLine}
                               </p>
                             )}
@@ -340,7 +340,7 @@ export const DiaryView: React.FC = () => {
                           {entry.isRewatch && (
                             <span
                               title="Rewatch"
-                              className="text-[#F5C518] p-1"
+                              className="text-[var(--accent)] p-1"
                               aria-label="Rewatch"
                             >
                               <Repeat className="w-3.5 h-3.5" />
@@ -361,7 +361,7 @@ export const DiaryView: React.FC = () => {
                               aria-label="Toggle review note"
                               className={`p-1 transition-colors ${
                                 isReviewExpanded
-                                  ? 'text-[#F5C518]'
+                                  ? 'text-[var(--accent)]'
                                   : 'text-[#9BA1A6] hover:text-white'
                               }`}
                             >
@@ -370,7 +370,7 @@ export const DiaryView: React.FC = () => {
                           )}
 
                           {entry.userRating > 0 && (
-                            <span className="inline-flex items-center gap-1 bg-[#F5C518]/15 border border-[#F5C518]/30 text-[#F5C518] px-2 py-0.5 rounded-full font-mono text-[11px] font-black tabular-nums">
+                            <span className="inline-flex items-center gap-1 bg-[var(--accent)]/15 border border-[var(--accent)]/35 text-[var(--accent)] px-2 py-0.5 rounded-full font-mono text-[11px] font-black tabular-nums">
                               <Star className="w-3 h-3 fill-current" />
                               <span>
                                 {(entry.userRating > 5
@@ -398,14 +398,14 @@ export const DiaryView: React.FC = () => {
                             {isMenuOpen && (
                               <div
                                 onClick={(e) => e.stopPropagation()}
-                                className="absolute right-0 top-full mt-1 w-32 bg-[#0a0a0c] border border-white/[0.15] rounded-lg shadow-2xl z-30 py-1 overflow-hidden"
+                                className="absolute right-0 top-full mt-1 w-32 bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-lg shadow-2xl z-30 py-1 overflow-hidden"
                               >
                                 <button
                                   type="button"
                                   onClick={() => handleEditEntry(entry)}
                                   className="w-full px-3 py-2 text-left text-xs font-semibold text-white hover:bg-white/[0.08] flex items-center gap-2 transition-colors"
                                 >
-                                  <Pencil className="w-3.5 h-3.5 text-[#F5C518]" />
+                                  <Pencil className="w-3.5 h-3.5 text-[var(--accent)]" />
                                   <span>Edit</span>
                                 </button>
                                 <button
@@ -440,7 +440,7 @@ export const DiaryView: React.FC = () => {
                               <span>Spoiler review hidden · Click to reveal</span>
                             </button>
                           ) : (
-                            <p className="text-xs text-[#9BA1A6] italic leading-relaxed border-l-2 border-[#F5C518]/40 pl-3">
+                            <p className="text-xs text-[#9BA1A6] italic leading-relaxed border-l-2 border-[var(--accent)]/40 pl-3">
                               &ldquo;{entry.review}&rdquo;
                             </p>
                           )}
@@ -454,7 +454,7 @@ export const DiaryView: React.FC = () => {
           ))}
         </div>
       ) : (
-        <div className="p-12 bg-[#0a0a0c] border border-white/[0.08] text-center">
+        <div className="p-12 bg-[var(--bg-card)] border border-[var(--border-color)] text-center transition-colors">
           <Film className="w-10 h-10 text-[#9BA1A6] mx-auto mb-2 opacity-50" />
           <h3 className="text-base font-bold text-white uppercase tracking-tight">
             {mediaFilter === 'all' ? 'Your diary is empty' : `No ${mediaFilter} logged yet`}

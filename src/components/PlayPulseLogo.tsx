@@ -19,7 +19,7 @@ export const PlayPulseLogo: React.FC<PlayPulseLogoProps> = ({
   className = 'w-9 h-8',
   cutoutColor = '#121212',
   withGlow = false,
-  ariaLabel = 'CinePulse',
+  ariaLabel = 'Pulse',
 }) => {
   return (
     <svg

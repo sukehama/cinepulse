@@ -7,7 +7,7 @@ export const CURRENT_USER: UserProfile = {
   email: '',
   avatarUrl: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=300&q=80',
   bannerUrl: 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=1200&q=80',
-  bio: 'Film enthusiast & TV series tracker on CinePulse.',
+  bio: 'Film enthusiast & TV series tracker on Pulse.',
   themeGradient: {
     name: 'Obsidian Noir',
     from: '#000000',

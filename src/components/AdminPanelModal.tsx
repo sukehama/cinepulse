@@ -67,8 +67,8 @@ export const AdminPanelModal: React.FC = () => {
       await updateAppConfig({ wrapped2026Enabled: !appConfig.wrapped2026Enabled });
       setStatusMessage(
         !appConfig.wrapped2026Enabled
-          ? '2026 CinePulse Wrapped is now enabled sitewide.'
-          : '2026 CinePulse Wrapped has been disabled.'
+          ? '2026 Pulse Wrapped is now enabled sitewide.'
+          : '2026 Pulse Wrapped has been disabled.'
       );
       setTimeout(() => setStatusMessage(null), 4000);
     } finally {
@@ -113,7 +113,7 @@ export const AdminPanelModal: React.FC = () => {
             </div>
             <div>
               <h2 className="text-sm sm:text-base font-black text-white uppercase tracking-wider">
-                CinePulse Admin Console
+                Pulse Admin Console
               </h2>
               <p className="text-[11px] font-mono text-[#F5C518]">
                 rogerstold@gmail.com · Global Controls &amp; Moderation
@@ -182,13 +182,13 @@ export const AdminPanelModal: React.FC = () => {
             )}
           </section>
 
-          {/* 2026 CinePulse Wrapped Rollout Control */}
+          {/* 2026 Pulse Wrapped Rollout Control */}
           <section className="p-4 rounded-2xl bg-black border border-[#F5C518]/30 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2.5">
                 <Sparkles className="w-4 h-4 text-[#F5C518]" />
                 <div>
-                  <h3 className="text-sm font-black text-white">2026 CinePulse Wrapped</h3>
+                  <h3 className="text-sm font-black text-white">2026 Pulse Wrapped</h3>
                   <p className="text-xs text-[#9BA1A6]">
                     Enable sitewide Year-in-Cinema Wrapped story experience for all users.
                   </p>
@@ -248,7 +248,7 @@ export const AdminPanelModal: React.FC = () => {
               type="text"
               value={bannerText}
               onChange={(e) => setBannerText(e.target.value)}
-              placeholder="e.g. 2026 CinePulse Wrapped is live! Open your profile to view your year in cinema."
+              placeholder="e.g. 2026 Pulse Wrapped is live! Open your profile to view your year in cinema."
               className="w-full px-3.5 py-2.5 rounded-xl bg-[#09090B] border border-white/[0.15] text-xs sm:text-sm text-white placeholder:text-[#9BA1A6]/60 focus:outline-none focus:border-[#F5C518]"
             />
 

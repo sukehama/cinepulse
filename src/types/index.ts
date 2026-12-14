@@ -32,6 +32,12 @@ export interface Episode {
   released?: string;
   runtimeMinutes?: number;
   voteAverage?: number;
+  guestStars?: {
+    id: string;
+    name: string;
+    character: string;
+    photoUrl: string;
+  }[];
 }
 
 export interface SeasonSummary {
@@ -91,7 +97,7 @@ export interface MediaItem {
   rottenTomatoes?: number; // e.g. 92 (%)
   rottenTomatoesAudience?: number; // e.g. 95 (%)
   metacritic?: number; // e.g. 79
-  userScore?: number; // CinePulse 0-5 star average
+  userScore?: number; // Pulse 0-5 star average
   trailerYoutubeId: string;
   streamingPlatforms: string[];
   watchProviders?: WatchProvidersData;
@@ -196,6 +202,7 @@ export interface CommunityReview {
   authorName: string;
   authorHandle?: string;
   authorAvatar: string;
+  isPro?: boolean;
   rating: number;
   content: string;
   hasSpoilers: boolean;
@@ -227,6 +234,8 @@ export interface UserProfile {
   streakDays?: number;
   lastLoggedDate?: string;
   streakShields?: number;
+  shieldsTotal?: number;
+  streakActiveToday?: boolean;
   themeGradient: {
     name: string;
     from: string;

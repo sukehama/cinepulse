@@ -147,6 +147,8 @@ app.get('/api/status', (req: Request, res: Response) => {
 const ALLOWED_IMAGE_HOSTS = new Set([
   'image.tmdb.org',
   'images.metahub.space',
+  'live.metahub.space',
+  'episodes.metahub.space',
   'm.media-amazon.com',
   'ia.media-imdb.com',
   'static.tvmaze.com',
@@ -172,7 +174,7 @@ app.get('/api/image-proxy', async (req: Request, res: Response) => {
     }
 
     const upstream = await fetch(parsed.toString(), {
-      headers: { 'User-Agent': 'CinePulse/1.0' },
+      headers: { 'User-Agent': 'Pulse/1.0' },
       signal: AbortSignal.timeout(6000),
     });
 
@@ -500,7 +502,7 @@ app.get('/api/media/search', async (req: Request, res: Response) => {
       try {
         const wikiRes = await fetch(
           `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(trimmedQuery)}&limit=4&namespace=0&format=json`,
-          { headers: { 'User-Agent': 'CinePulse/1.0' }, signal: AbortSignal.timeout(2000) }
+          { headers: { 'User-Agent': 'Pulse/1.0' }, signal: AbortSignal.timeout(2000) }
         ).then((r) => r.json()).catch(() => []);
         if (Array.isArray(wikiRes) && Array.isArray(wikiRes[1])) {
           actorMetas = wikiRes[1].slice(0, 4).map((actorName: string) => ({
@@ -1165,7 +1167,7 @@ app.get('/api/actors/lookup', async (req: Request, res: Response) => {
           const sparqlRes = await fetch(sparqlUrl, {
             headers: {
               Accept: 'application/json',
-              'User-Agent': 'CinePulse/1.0 (cinepulse@cinepulse.app)',
+              'User-Agent': 'Pulse/1.0 (pulse@pulse.app)',
             },
             signal: AbortSignal.timeout(3500),
           });
@@ -1254,7 +1256,7 @@ async function startServer() {
   }
 
   app.listen(port, () => {
-    console.log(`CinePulse server running at http://localhost:${port}`);
+    console.log(`Pulse server running at http://localhost:${port}`);
   });
 }
 

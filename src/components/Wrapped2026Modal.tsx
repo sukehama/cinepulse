@@ -74,24 +74,175 @@ function isRealHeadshot(url?: string): boolean {
   return true;
 }
 
-function loadCorsImage(src: string): Promise<HTMLImageElement | null> {
-  return new Promise((resolve) => {
-    if (!src) {
-      resolve(null);
-      return;
+type CanvasBitmapOrImg = ImageBitmap | HTMLImageElement;
+
+async function fetchBlobToDrawable(fetchUrl: string): Promise<CanvasBitmapOrImg | null> {
+  const res = await fetch(fetchUrl, {
+    mode: fetchUrl.startsWith('/') ? 'same-origin' : 'cors',
+    signal: AbortSignal.timeout(5500),
+  });
+  if (!res.ok) return null;
+  const blob = await res.blob();
+  if (!blob || blob.size === 0) return null;
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bmp = await createImageBitmap(blob);
+      if (bmp.width > 0 && bmp.height > 0) return bmp;
+    } catch {
+      // Fallback to ObjectURL Image decoding
     }
+  }
+
+  return await new Promise<HTMLImageElement | null>((resolve) => {
+    const objectUrl = URL.createObjectURL(blob);
     const img = new Image();
-    img.crossOrigin = 'anonymous';
-    const timer = setTimeout(() => resolve(null), 4000);
+    const timer = setTimeout(() => {
+      URL.revokeObjectURL(objectUrl);
+      resolve(null);
+    }, 4000);
     img.onload = () => {
       clearTimeout(timer);
+      URL.revokeObjectURL(objectUrl);
       resolve(img);
     };
     img.onerror = () => {
       clearTimeout(timer);
+      URL.revokeObjectURL(objectUrl);
       resolve(null);
     };
-    img.src = src;
+    img.src = objectUrl;
+  });
+}
+
+async function preloadTicketBitmap(src?: string): Promise<CanvasBitmapOrImg | null> {
+  if (!src) return null;
+  if (src.startsWith('data:') || src.startsWith('blob:')) {
+    try {
+      return await fetchBlobToDrawable(src);
+    } catch {
+      return null;
+    }
+  }
+  if (!src.startsWith('https://')) return null;
+
+  // 1. Direct CORS fetch -> Blob -> Bitmap (no canvas taint)
+  try {
+    const direct = await fetchBlobToDrawable(src);
+    if (direct) return direct;
+  } catch {
+    // Fallback to image proxy
+  }
+
+  // 2. Same-origin /api/image-proxy fallback
+  try {
+    const proxied = await fetchBlobToDrawable(`/api/image-proxy?url=${encodeURIComponent(src)}`);
+    if (proxied) return proxied;
+  } catch {
+    // Give up on this URL
+  }
+
+  return null;
+}
+
+async function preloadTicketPosterWithFallback(
+  fav: { id: string; title: string; posterUrl: string; mediaType: 'movie' | 'tv' },
+  resolvedUrl: string
+): Promise<CanvasBitmapOrImg | null> {
+  const tried = new Set<string>();
+  const candidates = [resolvedUrl, fav.posterUrl].filter(Boolean);
+
+  for (const candidate of candidates) {
+    if (tried.has(candidate)) continue;
+    tried.add(candidate);
+    const bmp = await preloadTicketBitmap(candidate);
+    if (bmp) return bmp;
+  }
+
+  // Fallback: hydrate crisp TMDB poster URL if initial URL was dead/blocked
+  try {
+    const details = await fetchMediaDetailsClient(
+      fav.id,
+      fav.mediaType,
+      undefined,
+      fav.id.startsWith('tt') ? fav.id : undefined,
+      fav.title
+    );
+    if (details) {
+      const tmdbUrls = [details.posterUrl, details.backdropUrl].filter(Boolean);
+      for (const u of tmdbUrls) {
+        if (tried.has(u)) continue;
+        tried.add(u);
+        const bmp = await preloadTicketBitmap(u);
+        if (bmp) return bmp;
+      }
+    }
+  } catch {
+    // Keep clean wrapped title fallback
+  }
+
+  return null;
+}
+
+function drawCoverBitmap(
+  ctx: CanvasRenderingContext2D,
+  img: CanvasBitmapOrImg,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number
+) {
+  const sw = 'naturalWidth' in img && img.naturalWidth ? img.naturalWidth : img.width;
+  const sh = 'naturalHeight' in img && img.naturalHeight ? img.naturalHeight : img.height;
+  if (!sw || !sh) return;
+
+  const targetRatio = dw / dh;
+  const imgRatio = sw / sh;
+  let sx = 0;
+  let sy = 0;
+  let sWidth = sw;
+  let sHeight = sh;
+
+  if (imgRatio > targetRatio) {
+    sWidth = sh * targetRatio;
+    sx = (sw - sWidth) / 2;
+  } else {
+    sHeight = sw / targetRatio;
+    sy = (sh - sHeight) / 2;
+  }
+
+  ctx.drawImage(img, sx, sy, sWidth, sHeight, dx, dy, dw, dh);
+}
+
+function drawWrappedCenterText(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  centerX: number,
+  centerY: number,
+  maxWidth: number,
+  lineHeight: number
+) {
+  const words = text.trim().split(/\s+/).filter(Boolean);
+  if (words.length === 0) return;
+
+  const lines: string[] = [];
+  let currentLine = words[0];
+
+  for (let i = 1; i < words.length; i++) {
+    const testLine = `${currentLine} ${words[i]}`;
+    if (ctx.measureText(testLine).width <= maxWidth) {
+      currentLine = testLine;
+    } else {
+      lines.push(currentLine);
+      currentLine = words[i];
+    }
+  }
+  lines.push(currentLine);
+
+  const visibleLines = lines.slice(0, 3);
+  const startY = centerY - ((visibleLines.length - 1) * lineHeight) / 2;
+  visibleLines.forEach((line, idx) => {
+    ctx.fillText(line, centerX, startY + idx * lineHeight, maxWidth);
   });
 }
 
@@ -384,8 +535,11 @@ export const Wrapped2026Modal: React.FC = () => {
     const dayCounts = new Map<string, { count: number; titles: Map<string, number> }>();
     const uniqueDayStrings = new Set<string>();
 
-    // Group logs by unique series / film so TV episodes collapse to 1 unique series for genres, directors & cast
+    // Group logs by unique series / film so TV episodes & cross-ID aliases collapse to 1 unique title
     const uniqueGroups = new Map<string, UniqueTitleGroup>();
+    const normTitleToGroupKey = new Map<string, string>();
+    const normalizeTitleKey = (t: string, type: 'movie' | 'tv') =>
+      `${type}::${t.toLowerCase().replace(/[^a-z0-9]/g, '')}`;
 
     activeLogs.forEach((entry) => {
       const cleanTitle = entry.mediaTitle.replace(/\s*\(S\d+:E\d+.*?\)$/i, '').trim();
@@ -429,7 +583,9 @@ export const Wrapped2026Modal: React.FC = () => {
         dayCounts.set(dateStr, dayEntry);
       }
 
-      const uniqueKey = media
+      const resolvedTitle = media?.title || cleanTitle;
+      const normKey = normalizeTitleKey(resolvedTitle, entry.mediaType);
+      const rawUniqueKey = media
         ? `${media.mediaType}:${
             media.imdbId || (media.tmdbId > 0 ? `tmdb_${media.tmdbId}` : media.id)
           }`
@@ -439,6 +595,11 @@ export const Wrapped2026Modal: React.FC = () => {
               : cleanTitle.toLowerCase()
           }`;
 
+      const uniqueKey = normTitleToGroupKey.get(normKey) || rawUniqueKey;
+      if (!normTitleToGroupKey.has(normKey)) {
+        normTitleToGroupKey.set(normKey, uniqueKey);
+      }
+
       const existing = uniqueGroups.get(uniqueKey);
       if (!existing) {
         uniqueGroups.set(uniqueKey, {
@@ -446,7 +607,7 @@ export const Wrapped2026Modal: React.FC = () => {
           mediaId: media?.id || entry.mediaId,
           media,
           mediaType: entry.mediaType,
-          title: media?.title || cleanTitle,
+          title: resolvedTitle,
           posterUrl: media?.posterUrl || entry.posterUrl,
           year: media?.releaseYear || entry.releaseYear,
           entries: [entry],
@@ -604,9 +765,9 @@ export const Wrapped2026Modal: React.FC = () => {
       })
       .slice(0, 4);
 
-    // Highest-Rated Picks (Slide 4 Hall of Fame)
+    // Highest-Rated Picks (Slide 4 Hall of Fame + Ticket Top 4 — strictly deduplicated across ID aliases & normalized titles)
     const favSet = new Set(currentUser.favoriteFourIds || []);
-    const rankedFavorites = Array.from(uniqueGroups.values())
+    const sortedRankedCandidates = Array.from(uniqueGroups.values())
       .map((group) => {
         const userScore = group.avgUserRating || group.maxUserRating || 0;
         const catalogScore =
@@ -617,6 +778,8 @@ export const Wrapped2026Modal: React.FC = () => {
         const isFav = favSet.has(group.mediaId) || favSet.has(group.media?.imdbId || '');
         return {
           id: group.mediaId,
+          imdbId: group.media?.imdbId,
+          tmdbId: group.media?.tmdbId,
           title: group.title,
           posterUrl: group.posterUrl,
           rating: displayRating,
@@ -632,24 +795,74 @@ export const Wrapped2026Modal: React.FC = () => {
         if (b.rating !== a.rating) return b.rating - a.rating;
         if (a.isFav !== b.isFav) return a.isFav ? -1 : 1;
         return b.watchWeight - a.watchWeight;
-      })
-      .slice(0, 4);
+      });
+
+    const rankedFavorites: Array<{
+      id: string;
+      title: string;
+      posterUrl: string;
+      rating: number;
+      userRated: boolean;
+      isFav: boolean;
+      mediaType: 'movie' | 'tv';
+      watchWeight: number;
+      year: number;
+    }> = [];
+    const seenFeaturedIds = new Set<string>();
+    const seenFeaturedNormTitles = new Set<string>();
+
+    const registerFeatured = (item: {
+      id: string;
+      imdbId?: string;
+      tmdbId?: number;
+      title: string;
+      mediaType: 'movie' | 'tv';
+    }): boolean => {
+      const normTitle = normalizeTitleKey(item.title, item.mediaType);
+      const idCandidates = [
+        item.id,
+        item.imdbId,
+        item.tmdbId && item.tmdbId > 0 ? `tmdb_${item.mediaType}_${item.tmdbId}` : undefined,
+      ].filter(Boolean) as string[];
+
+      if (seenFeaturedNormTitles.has(normTitle)) return false;
+      if (idCandidates.some((cid) => seenFeaturedIds.has(cid))) return false;
+
+      seenFeaturedNormTitles.add(normTitle);
+      idCandidates.forEach((cid) => seenFeaturedIds.add(cid));
+      return true;
+    };
+
+    for (const candidate of sortedRankedCandidates) {
+      if (rankedFavorites.length >= 4) break;
+      if (!registerFeatured(candidate)) continue;
+      rankedFavorites.push(candidate);
+    }
 
     // Fill remaining Hall of Fame slots from Top 4 Showcase if < 4
     if (rankedFavorites.length < 4 && (currentUser.topFour || []).length > 0) {
-      const existingIds = new Set(rankedFavorites.map((f) => f.id));
       for (const tf of currentUser.topFour || []) {
         if (rankedFavorites.length >= 4) break;
-        if (existingIds.has(tf.id)) continue;
         const m = combinedMediaMap.get(tf.id);
+        if (
+          !registerFeatured({
+            id: tf.id,
+            imdbId: tf.imdbId || m?.imdbId,
+            tmdbId: tf.tmdbId || m?.tmdbId,
+            title: m?.title || tf.title,
+            mediaType: tf.mediaType,
+          })
+        ) {
+          continue;
+        }
         const catalogScore =
           m && (m.imdbRating || m.rating) > 0
             ? Math.round(((m.imdbRating || m.rating) / 2) * 10) / 10
             : 4.5;
         rankedFavorites.push({
           id: tf.id,
-          title: tf.title,
-          posterUrl: tf.posterUrl,
+          title: m?.title || tf.title,
+          posterUrl: m?.posterUrl || tf.posterUrl,
           rating: catalogScore,
           userRated: false,
           isFav: true,
@@ -895,14 +1108,14 @@ export const Wrapped2026Modal: React.FC = () => {
   };
 
   const handleShareSummary = async () => {
-    const text = `My 2026 CinePulse Wrapped (${currentUser.handle}): ${wrappedData.totalHours}h watched across ${wrappedData.movieCount} films & ${wrappedData.seriesCount} series (${wrappedData.episodeCount} episodes) · #1 Genre: ${
+    const text = `My 2026 Pulse Wrapped (${currentUser.handle}): ${wrappedData.totalHours}h watched across ${wrappedData.movieCount} films & ${wrappedData.seriesCount} series (${wrappedData.episodeCount} episodes) · #1 Genre: ${
       wrappedData.topGenres[0]?.genre || 'Cinema'
     } · Archetype: ${wrappedData.personaTitle}`;
 
     if (typeof navigator.share === 'function') {
       try {
         await navigator.share({
-          title: 'My 2026 CinePulse Wrapped',
+          title: 'My 2026 Pulse Wrapped',
           text,
         });
         return;
@@ -977,11 +1190,11 @@ export const Wrapped2026Modal: React.FC = () => {
       ctx.stroke();
       ctx.restore();
 
-      // Play-Pulse vector emblem + CINEPULSE header
+      // Play-Pulse vector emblem + PULSE header
       drawPlayPulseLogoCanvas(ctx, 84, 84, 52, 42, '#0D0D11');
       ctx.fillStyle = '#FACC15';
-      ctx.font = '900 28px system-ui, -apple-system, sans-serif';
-      ctx.fillText('CINEPULSE', 148, 115);
+      ctx.font = '900 30px system-ui, -apple-system, sans-serif';
+      ctx.fillText('PULSE', 148, 116);
 
       drawRoundedRect(ctx, W - 296, 86, 212, 42, 21);
       ctx.fillStyle = 'rgba(250, 204, 21, 0.14)';
@@ -995,12 +1208,13 @@ export const Wrapped2026Modal: React.FC = () => {
       ctx.fillText('2026 ADMIT ONE', W - 190, 113);
       ctx.textAlign = 'left';
 
-      // Load avatar & top 4 posters
+      // Preload avatar & top 4 posters via CORS Blob + /api/image-proxy + TMDB fallback
+      const ticketFavorites = wrappedData.topFavorites.slice(0, 4);
       const [avatarImg, ...posterImgs] = await Promise.all([
-        loadCorsImage(currentUser.avatarUrl),
-        ...wrappedData.topFavorites
-          .slice(0, 4)
-          .map((f) => loadCorsImage(resolvePosterUrl(f.id, f.posterUrl))),
+        preloadTicketBitmap(currentUser.avatarUrl),
+        ...ticketFavorites.map((f) =>
+          preloadTicketPosterWithFallback(f, resolvePosterUrl(f.id, f.posterUrl))
+        ),
       ]);
 
       // Member identity row
@@ -1012,7 +1226,7 @@ export const Wrapped2026Modal: React.FC = () => {
       ctx.arc(avX + avSize / 2, avY + avSize / 2, avSize / 2, 0, Math.PI * 2);
       ctx.clip();
       if (avatarImg) {
-        ctx.drawImage(avatarImg, avX, avY, avSize, avSize);
+        drawCoverBitmap(ctx, avatarImg, avX, avY, avSize, avSize);
       } else {
         ctx.fillStyle = '#18181b';
         ctx.fillRect(avX, avY, avSize, avSize);
@@ -1031,7 +1245,7 @@ export const Wrapped2026Modal: React.FC = () => {
 
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '900 32px system-ui, -apple-system, sans-serif';
-      ctx.fillText(currentUser.name || 'CinePulse Member', 188, 202);
+      ctx.fillText(currentUser.name || 'Pulse Member', 188, 202);
       ctx.fillStyle = '#FACC15';
       ctx.font = '700 21px ui-monospace, monospace';
       ctx.fillText(currentUser.handle || '@member', 188, 234);
@@ -1045,14 +1259,14 @@ export const Wrapped2026Modal: React.FC = () => {
 
       for (let i = 0; i < 4; i++) {
         const px = pStartX + i * (posterW + pGap);
-        const fav = wrappedData.topFavorites[i];
+        const fav = ticketFavorites[i];
         const pImg = posterImgs[i];
 
         ctx.save();
         drawRoundedRect(ctx, px, posterY, posterW, posterH, 16);
         ctx.clip();
         if (pImg) {
-          ctx.drawImage(pImg, px, posterY, posterW, posterH);
+          drawCoverBitmap(ctx, pImg, px, posterY, posterW, posterH);
         } else {
           const fallbackGrad = ctx.createLinearGradient(px, posterY, px, posterY + posterH);
           fallbackGrad.addColorStop(0, '#27272a');
@@ -1062,10 +1276,13 @@ export const Wrapped2026Modal: React.FC = () => {
           ctx.fillStyle = '#FACC15';
           ctx.font = '800 16px system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(
-            fav?.title?.slice(0, 14) || 'CINEPULSE',
+          drawWrappedCenterText(
+            ctx,
+            fav?.title || 'PULSE',
             px + posterW / 2,
-            posterY + posterH / 2
+            posterY + posterH / 2,
+            posterW - 24,
+            22
           );
           ctx.textAlign = 'left';
         }
@@ -1161,11 +1378,11 @@ export const Wrapped2026Modal: React.FC = () => {
 
       ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
       ctx.font = '700 16px ui-monospace, monospace';
-      ctx.fillText('TRACKED ON CINEPULSE · YEAR IN FRAME 2026', W / 2, 1348);
+      ctx.fillText('TRACKED ON PULSE · YEAR IN FRAME 2026', W / 2, 1348);
 
       const dataUrl = canvas.toDataURL('image/png');
       const link = document.createElement('a');
-      link.download = `cinepulse-2026-ticket-${(currentUser.handle || 'member').replace(/^@/, '')}.png`;
+      link.download = `pulse-2026-ticket-${(currentUser.handle || 'member').replace(/^@/, '')}.png`;
       link.href = dataUrl;
       document.body.appendChild(link);
       link.click();
@@ -1836,7 +2053,7 @@ export const Wrapped2026Modal: React.FC = () => {
                       <div className="flex items-center gap-2">
                         <PlayPulseLogo className="w-6 h-5 shrink-0" cutoutColor="#121212" />
                         <span className="text-[11px] font-black tracking-widest text-[#FACC15]">
-                          CINEPULSE
+                          PULSE
                         </span>
                       </div>
                       <span className="px-2.5 py-0.5 rounded-full bg-[#FACC15]/15 border border-[#FACC15]/45 text-[9px] font-mono font-bold uppercase tracking-wider text-[#FACC15]">

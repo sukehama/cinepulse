@@ -14,8 +14,18 @@ function isCorsLoadableUrl(url?: string): url is string {
 
 async function preloadCanvasBitmap(url: string): Promise<CanvasDrawableImage> {
   if (!isCorsLoadableUrl(url)) throw new Error('invalid_image_url');
-  const res = await fetch(url, { mode: 'cors' });
-  if (!res.ok) throw new Error(`image_fetch_failed_${res.status}`);
+  let res: Response | null = null;
+  try {
+    const direct = await fetch(url, { mode: 'cors' });
+    if (direct.ok) res = direct;
+  } catch {
+    // Fall through to proxy
+  }
+  if (!res && url.startsWith('https://')) {
+    const proxied = await fetch(`/api/image-proxy?url=${encodeURIComponent(url)}`);
+    if (proxied.ok) res = proxied;
+  }
+  if (!res) throw new Error('image_fetch_failed');
   const blob = await res.blob();
 
   if (typeof createImageBitmap === 'function') {
@@ -361,11 +371,11 @@ export const ProfileShowcaseModal: React.FC = () => {
 
     const padX = isPortrait ? 64 : 80;
 
-    // 3. Top Header: Play-Pulse Vector Logo + CinePulse Brand + Theme Tag
+    // 3. Top Header: Play-Pulse Vector Logo + Pulse Brand + Theme Tag
     drawPlayPulseLogoCanvas(ctx, padX, isPortrait ? 50 : 48, 38, 32, '#09090B');
     ctx.font = '900 24px "Outfit", sans-serif';
     ctx.fillStyle = '#FACC15';
-    ctx.fillText('CINEPULSE', padX + 46, isPortrait ? 76 : 74);
+    ctx.fillText('PULSE', padX + 46, isPortrait ? 76 : 74);
 
     ctx.font = '600 15px "Plus Jakarta Sans", sans-serif';
     ctx.fillStyle = 'rgba(255,255,255,0.55)';

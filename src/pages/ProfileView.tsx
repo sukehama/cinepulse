@@ -23,23 +23,29 @@ import {
   LogIn,
   ShieldCheck,
   Sparkles,
+  Crown,
+  Shield,
+  CheckCircle2,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { ImdbBadge } from '../components/RatingBadges';
-import { PublicMemberSummary } from '../types';
+import { HeartbeatPulseSvg } from '../components/HeartbeatPulseSvg';
+import { MediaItem, PublicMemberSummary } from '../types';
 
 export const ProfileView: React.FC = () => {
   const {
     currentUser,
     updateProfile,
     setShowcaseModalOpen,
+    setPulsePlusModalOpen,
     getMediaById,
     mediaList,
     openMediaDetail,
     fetchAndOpenMediaById,
     resolvePosterUrl,
     watchHistory,
-    saveFavoriteFour,
+    updateTopFourSlot,
+    saveTopFourSlots,
     customLists,
     setCurrentView,
     searchUniversalCatalog,
@@ -77,7 +83,9 @@ export const ProfileView: React.FC = () => {
   // Top 4 Favorites interactive state
   const [isFavoritePickerOpen, setIsFavoritePickerOpen] = useState(false);
   const [favSearchQuery, setFavSearchQuery] = useState('');
-  const [draftFavorites, setDraftFavorites] = useState<string[]>([]);
+  const [livePickerResults, setLivePickerResults] = useState<MediaItem[]>([]);
+  const [isSearchingFavs, setIsSearchingFavs] = useState(false);
+  const [draftItems, setDraftItems] = useState<MediaItem[]>([]);
   const [activeSlotTarget, setActiveSlotTarget] = useState<number | null>(null);
   const [selectedSlotIdx, setSelectedSlotIdx] = useState<number | null>(null);
   const [pickerWarning, setPickerWarning] = useState<string | null>(null);
@@ -116,54 +124,95 @@ export const ProfileView: React.FC = () => {
   }, [activeSubTab, friendSearchQuery, firebaseUser]);
 
   const favoriteIds = (currentUser.favoriteFourIds || []).slice(0, 4);
+  const isPro = Boolean(currentUser.isPro);
+  const streakDays = currentUser.streakDays ?? 0;
+  const shieldsTotal = currentUser.shieldsTotal ?? (isPro ? 3 : 1);
+  const streakShields = currentUser.streakShields ?? shieldsTotal;
+
+  const resolveSlotItem = (slotIdx: number): MediaItem | undefined => {
+    const tf = currentUser.topFour?.[slotIdx];
+    const slotId = favoriteIds[slotIdx] || tf?.id;
+    const fromCatalog = slotId ? getMediaById(slotId) : undefined;
+    if (fromCatalog) return fromCatalog;
+    if (tf) {
+      return {
+        id: tf.id,
+        imdbId: tf.imdbId,
+        tmdbId: tf.tmdbId ?? 0,
+        title: tf.title,
+        mediaType: tf.mediaType,
+        posterUrl: tf.posterUrl,
+        backdropUrl: tf.posterUrl,
+        releaseYear: tf.releaseYear,
+        runtimeMinutes: 0,
+        director: '',
+        genres: [],
+        overview: '',
+        rating: 0,
+        voteCount: 0,
+        imdbRating: 0,
+        trailerYoutubeId: '',
+        streamingPlatforms: [],
+        cast: [],
+      };
+    }
+    return undefined;
+  };
+
+  const getCurrentTopFourItems = (): MediaItem[] => {
+    const items: MediaItem[] = [];
+    for (let i = 0; i < 4; i++) {
+      const resolved = resolveSlotItem(i);
+      if (resolved) items.push(resolved);
+    }
+    return items;
+  };
 
   const openFavoritePicker = (slotIdx: number | null = null) => {
-    setDraftFavorites([...favoriteIds]);
+    setDraftItems(getCurrentTopFourItems());
     setActiveSlotTarget(slotIdx);
     setSelectedSlotIdx(null);
     setPickerWarning(null);
     setFavSearchQuery('');
+    setLivePickerResults([]);
     setIsFavoritePickerOpen(true);
   };
 
-  const handleToggleDraftFavorite = (mediaId: string) => {
+  const handlePickFavoriteMedia = async (media: MediaItem) => {
     setPickerWarning(null);
-    setDraftFavorites((prev) => {
-      if (prev.includes(mediaId)) {
-        return prev.filter((id) => id !== mediaId);
+
+    // Direct instant single-slot assignment or swap -> 0ms close & immediate persist
+    if (activeSlotTarget !== null) {
+      await updateTopFourSlot(activeSlotTarget, media);
+      setIsFavoritePickerOpen(false);
+      setActiveSlotTarget(null);
+      setFavSearchQuery('');
+      setLivePickerResults([]);
+      return;
+    }
+
+    // Batch "Edit Top 4" toggle mode
+    setDraftItems((prev) => {
+      if (prev.some((m) => m.id === media.id)) {
+        return prev.filter((m) => m.id !== media.id);
       }
-      if (prev.length < 4) {
-        if (activeSlotTarget !== null && activeSlotTarget < prev.length) {
-          const next = [...prev];
-          next.splice(activeSlotTarget, 1, mediaId);
-          setActiveSlotTarget(null);
-          return next.slice(0, 4);
-        }
-        return [...prev, mediaId];
+      if (prev.length >= 4) {
+        setPickerWarning('All 4 slots are filled. Tap a selected title to deselect it first.');
+        return prev;
       }
-      // 4/4 full: if user explicitly opened Swap on a slot, replace that slot cleanly
-      if (activeSlotTarget !== null && activeSlotTarget >= 0 && activeSlotTarget < 4) {
-        const next = [...prev];
-        next[activeSlotTarget] = mediaId;
-        setActiveSlotTarget(null);
-        return next;
-      }
-      setPickerWarning('All 4 slots are filled. Tap a selected title to deselect it first.');
-      return prev;
+      return [...prev, media];
     });
   };
 
   const handleSaveTopFour = async () => {
-    await saveFavoriteFour(draftFavorites);
+    await saveTopFourSlots(draftItems);
     setIsFavoritePickerOpen(false);
     setActiveSlotTarget(null);
     setPickerWarning(null);
   };
 
   const handleRemoveSlot = async (slotIdx: number) => {
-    const targetId = favoriteIds[slotIdx];
-    if (!targetId) return;
-    await saveFavoriteFour(favoriteIds.filter((id) => id !== targetId));
+    await updateTopFourSlot(slotIdx, null);
     setSelectedSlotIdx(null);
   };
 
@@ -186,24 +235,52 @@ export const ProfileView: React.FC = () => {
     setIsEditing(false);
   };
 
-  const pickerResults = favSearchQuery.trim()
-    ? mediaList.filter((m) =>
-        m.title.toLowerCase().includes(favSearchQuery.trim().toLowerCase())
-      )
+  const normalizedFavQuery = favSearchQuery.trim().toLowerCase();
+  const localFavMatches = normalizedFavQuery
+    ? mediaList.filter((m) => m.title.toLowerCase().includes(normalizedFavQuery))
     : mediaList.slice(0, 12);
 
+  const pickerResults: MediaItem[] = (() => {
+    if (!normalizedFavQuery) return localFavMatches;
+    const merged: MediaItem[] = [];
+    const seen = new Set<string>();
+    for (const item of [...livePickerResults, ...localFavMatches]) {
+      if (!item?.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      merged.push(item);
+    }
+    return merged;
+  })();
+
   useEffect(() => {
-    if (!isFavoritePickerOpen || favSearchQuery.trim().length < 2) return;
+    if (!isFavoritePickerOpen) return;
+    const q = favSearchQuery.trim();
+    if (q.length < 2) {
+      setLivePickerResults([]);
+      setIsSearchingFavs(false);
+      return;
+    }
+    let cancelled = false;
+    setIsSearchingFavs(true);
     const t = setTimeout(() => {
-      searchUniversalCatalog(favSearchQuery.trim());
-    }, 250);
-    return () => clearTimeout(t);
+      searchUniversalCatalog(q)
+        .then((res) => {
+          if (!cancelled) setLivePickerResults(res);
+        })
+        .finally(() => {
+          if (!cancelled) setIsSearchingFavs(false);
+        });
+    }, 220);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
   }, [favSearchQuery, isFavoritePickerOpen]);
 
   return (
     <div className="space-y-8 view-enter">
       {/* WIDE CINEMATIC BANNER HEADER */}
-      <section className="relative overflow-hidden bg-[#0a0a0c] border border-white/[0.08]">
+      <section className="relative overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)] transition-colors">
         <div className="relative h-48 sm:h-64 md:h-72 w-full overflow-hidden bg-black">
           <img
             src={currentUser.bannerUrl}
@@ -215,23 +292,37 @@ export const ProfileView: React.FC = () => {
                 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=1200&q=80';
             }}
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#0a0a0c] via-[#0a0a0c]/40 to-transparent" />
-          <div className="absolute inset-0 bg-gradient-to-r from-[#0a0a0c]/80 via-transparent to-[#0a0a0c]/80" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[var(--bg-card)] via-[var(--bg-card)]/40 to-transparent" />
+          <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg-card)]/80 via-transparent to-[var(--bg-card)]/80" />
         </div>
 
         <div className="relative px-5 sm:px-8 pb-8 pt-0 -mt-16 sm:-mt-20 flex flex-col md:flex-row items-center md:items-end justify-between gap-6">
           <div className="flex flex-col sm:flex-row items-center md:items-end gap-5 text-center sm:text-left">
             <div className="relative shrink-0">
-              <img
-                src={currentUser.avatarUrl}
-                alt={currentUser.name}
-                referrerPolicy="no-referrer"
-                onError={(e) => {
-                  const target = e.target as HTMLImageElement;
-                  target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(currentUser.name)}&background=18181b&color=F5C518&size=256&bold=true`;
-                }}
-                className="w-28 h-28 sm:w-32 sm:h-32 object-cover border-4 border-[#0a0a0c] bg-black shadow-2xl"
-              />
+              <div
+                className={`p-1 transition-all ${
+                  isPro
+                    ? 'bg-gradient-to-tr from-[#F5C518] via-amber-200 to-[#FACC15] shadow-[0_0_28px_rgba(250,204,21,0.42)]'
+                    : 'bg-[var(--bg-card)]'
+                }`}
+              >
+                <img
+                  src={currentUser.avatarUrl}
+                  alt={currentUser.name}
+                  referrerPolicy="no-referrer"
+                  onError={(e) => {
+                    const target = e.target as HTMLImageElement;
+                    target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(currentUser.name)}&background=18181b&color=F5C518&size=256&bold=true`;
+                  }}
+                  className="w-28 h-28 sm:w-32 sm:h-32 object-cover object-[50%_18%] border-2 border-[var(--bg-card)] bg-black shadow-2xl"
+                />
+              </div>
+              {isPro && (
+                <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-gradient-to-r from-[#F5C518] via-amber-300 to-[#FACC15] text-black text-[9px] font-black uppercase tracking-widest shadow-lg flex items-center gap-1 whitespace-nowrap">
+                  <Crown className="w-2.5 h-2.5" />
+                  <span>PULSE+</span>
+                </span>
+              )}
             </div>
 
             <div>
@@ -239,6 +330,12 @@ export const ProfileView: React.FC = () => {
                 <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
                   {currentUser.name}
                 </h1>
+                {isPro && (
+                  <span className="px-2 py-0.5 rounded-full bg-[#F5C518]/15 border border-[#F5C518]/60 text-[#FACC15] text-[10px] font-black uppercase tracking-widest shadow-[0_0_14px_rgba(250,204,21,0.22)] inline-flex items-center gap-1">
+                    <Crown className="w-3 h-3" />
+                    <span>PULSE+</span>
+                  </span>
+                )}
                 <span className="text-xs text-[#9BA1A6] font-mono">{currentUser.handle}</span>
               </div>
               <p className="text-xs sm:text-sm text-[#9BA1A6] max-w-xl leading-relaxed">
@@ -248,10 +345,23 @@ export const ProfileView: React.FC = () => {
           </div>
 
           <div className="w-full md:w-auto flex items-center justify-center md:justify-end gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar shrink-0">
+            <button
+              onClick={() => setPulsePlusModalOpen(true)}
+              className={`h-10 px-3 sm:px-4 rounded-full font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95 ${
+                isPro
+                  ? 'bg-gradient-to-r from-[#F5C518] via-amber-300 to-[#FACC15] text-black shadow-[0_0_18px_rgba(250,204,21,0.35)]'
+                  : 'bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-black border border-[var(--accent)]/50'
+              }`}
+            >
+              <Crown className="w-3.5 h-3.5 shrink-0" />
+              <span className="sm:hidden">{isPro ? 'Pulse+' : 'Go Pro'}</span>
+              <span className="hidden sm:inline">{isPro ? 'Pulse+ Active' : 'Upgrade to Pulse+'}</span>
+            </button>
+
             {(appConfig.wrapped2026Enabled || isAdmin) && (
               <button
                 onClick={() => setWrappedModalOpen(true)}
-                className="h-10 px-3 sm:px-4 rounded-full bg-[#F5C518]/15 hover:bg-[#F5C518] text-[#F5C518] hover:text-black border border-[#F5C518]/40 font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
+                className="h-10 px-3 sm:px-4 rounded-full bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-black border border-[var(--accent)]/40 font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
               >
                 <Sparkles className="w-3.5 h-3.5 shrink-0" />
                 <span className="sm:hidden">Wrapped</span>
@@ -262,7 +372,7 @@ export const ProfileView: React.FC = () => {
             {isAdmin && (
               <button
                 onClick={() => setAdminModalOpen(true)}
-                className="h-10 px-3 sm:px-4 rounded-full bg-black hover:bg-[#F5C518] text-[#F5C518] hover:text-black border border-[#F5C518] font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
+                className="h-10 px-3 sm:px-4 rounded-full bg-[var(--bg-canvas)] hover:bg-[var(--accent)] text-[var(--accent)] hover:text-black border border-[var(--accent)] font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
               >
                 <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
                 <span className="sm:hidden">Admin</span>
@@ -272,7 +382,7 @@ export const ProfileView: React.FC = () => {
 
             <button
               onClick={() => setShowcaseModalOpen(true)}
-              className="h-10 px-3.5 sm:px-4 rounded-full bg-[#FACC15] hover:bg-amber-400 text-black font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-transform active:scale-95 shadow-lg shadow-amber-500/10"
+              className="h-10 px-3.5 sm:px-4 rounded-full bg-[var(--accent)] hover:brightness-110 text-black font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-transform active:scale-95 shadow-lg shadow-amber-500/10"
             >
               <Download className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
               <span className="sm:hidden">Share</span>
@@ -281,9 +391,9 @@ export const ProfileView: React.FC = () => {
 
             <button
               onClick={() => setIsEditing(!isEditing)}
-              className="h-10 px-3 sm:px-4 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-white border border-white/[0.15] font-semibold text-[11px] sm:text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              className="h-10 px-3 sm:px-4 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-white border border-[var(--border-color)] font-semibold text-[11px] sm:text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
             >
-              <Edit3 className="w-3.5 h-3.5 text-[#F5C518] shrink-0" />
+              <Edit3 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
               <span className="sm:hidden">{isEditing ? 'Done' : 'Edit'}</span>
               <span className="hidden sm:inline">{isEditing ? 'Cancel Edit' : 'Edit Profile'}</span>
             </button>
@@ -294,7 +404,7 @@ export const ProfileView: React.FC = () => {
         {isEditing && (
           <form
             onSubmit={handleSaveProfile}
-            className="p-6 bg-black border-t border-white/[0.08] grid grid-cols-1 sm:grid-cols-2 gap-4 view-enter"
+            className="p-6 bg-[var(--bg-canvas)] border-t border-[var(--border-color)] grid grid-cols-1 sm:grid-cols-2 gap-4 view-enter"
           >
             <div>
               <label className="text-xs text-[#9BA1A6] font-semibold block mb-1 uppercase tracking-wider">
@@ -304,7 +414,7 @@ export const ProfileView: React.FC = () => {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full bg-[#0a0a0c] border border-white/[0.15] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#F5C518]"
+                className="w-full bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-sm text-white focus:outline-none focus:border-[var(--accent)]"
                 placeholder="Your Name"
               />
             </div>
@@ -317,7 +427,7 @@ export const ProfileView: React.FC = () => {
                 type="text"
                 value={handleInput}
                 onChange={(e) => setHandleInput(e.target.value)}
-                className="w-full bg-[#0a0a0c] border border-white/[0.15] px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-[#F5C518]"
+                className="w-full bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-sm text-white font-mono focus:outline-none focus:border-[var(--accent)]"
                 placeholder="@cinephile"
               />
             </div>
@@ -330,7 +440,7 @@ export const ProfileView: React.FC = () => {
                 type="url"
                 value={avatarUrl}
                 onChange={(e) => setAvatarUrl(e.target.value)}
-                className="w-full bg-[#0a0a0c] border border-white/[0.15] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#F5C518]"
+                className="w-full bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-sm text-white focus:outline-none focus:border-[var(--accent)]"
                 placeholder="https://..."
               />
             </div>
@@ -343,7 +453,7 @@ export const ProfileView: React.FC = () => {
                 type="url"
                 value={bannerUrl}
                 onChange={(e) => setBannerUrl(e.target.value)}
-                className="w-full bg-[#0a0a0c] border border-white/[0.15] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#F5C518]"
+                className="w-full bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-sm text-white focus:outline-none focus:border-[var(--accent)]"
                 placeholder="https://images.unsplash.com/..."
               />
             </div>
@@ -356,7 +466,7 @@ export const ProfileView: React.FC = () => {
                 value={bio}
                 onChange={(e) => setBio(e.target.value)}
                 rows={2}
-                className="w-full bg-[#0a0a0c] border border-white/[0.15] px-3 py-2 text-sm text-white focus:outline-none focus:border-[#F5C518]"
+                className="w-full bg-[var(--bg-card)] border border-[var(--border-color)] px-3 py-2 text-sm text-white focus:outline-none focus:border-[var(--accent)]"
                 placeholder="Share your taste in cinema..."
               />
             </div>
@@ -371,7 +481,7 @@ export const ProfileView: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="px-6 py-2 bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider"
+                className="px-6 py-2 bg-[var(--accent)] hover:brightness-110 text-black text-xs font-black uppercase tracking-wider"
               >
                 Save Profile
               </button>
@@ -382,9 +492,9 @@ export const ProfileView: React.FC = () => {
 
       {/* ZERO-STATE INTEGRITY STATISTICAL STRIP */}
       <section className="grid grid-cols-2 md:grid-cols-4 gap-3">
-        <div className="p-4 bg-[#0a0a0c] border border-white/[0.08]">
+        <div className="p-4 bg-[var(--bg-card)] border border-[var(--border-color)] transition-colors">
           <div className="flex items-center gap-2 text-xs text-[#9BA1A6] uppercase tracking-wider font-semibold">
-            <Film className="w-3.5 h-3.5 text-[#F5C518]" />
+            <Film className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>Films Logged</span>
           </div>
           <span className="text-2xl sm:text-3xl font-black text-white font-mono mt-1 block tabular-nums">
@@ -392,7 +502,7 @@ export const ProfileView: React.FC = () => {
           </span>
         </div>
 
-        <div className="p-4 bg-[#0a0a0c] border border-white/[0.08]">
+        <div className="p-4 bg-[var(--bg-card)] border border-[var(--border-color)] transition-colors">
           <div className="flex items-center gap-2 text-xs text-[#9BA1A6] uppercase tracking-wider font-semibold">
             <Tv className="w-3.5 h-3.5 text-amber-200" />
             <span>TV Series</span>
@@ -402,9 +512,9 @@ export const ProfileView: React.FC = () => {
           </span>
         </div>
 
-        <div className="p-4 bg-[#0a0a0c] border border-white/[0.08]">
+        <div className="p-4 bg-[var(--bg-card)] border border-[var(--border-color)] transition-colors">
           <div className="flex items-center gap-2 text-xs text-[#9BA1A6] uppercase tracking-wider font-semibold">
-            <Clock className="w-3.5 h-3.5 text-[#F5C518]" />
+            <Clock className="w-3.5 h-3.5 text-[var(--accent)]" />
             <span>Hours Watched</span>
           </div>
           <span className="text-2xl sm:text-3xl font-black text-white font-mono mt-1 block tabular-nums">
@@ -412,9 +522,9 @@ export const ProfileView: React.FC = () => {
           </span>
         </div>
 
-        <div className="p-4 bg-[#0a0a0c] border border-white/[0.08]">
+        <div className="p-4 bg-[var(--bg-card)] border border-[var(--border-color)] transition-colors">
           <div className="flex items-center gap-2 text-xs text-[#9BA1A6] uppercase tracking-wider font-semibold">
-            <Star className="w-3.5 h-3.5 text-[#F5C518] fill-current" />
+            <Star className="w-3.5 h-3.5 text-[var(--accent)] fill-current" />
             <span>Average Rating</span>
           </div>
           <span className="text-2xl sm:text-3xl font-black text-white font-mono mt-1 block tabular-nums">
@@ -423,13 +533,66 @@ export const ProfileView: React.FC = () => {
         </div>
       </section>
 
+      {/* LIVING HEARTBEAT PULSE & STREAK SHIELDS CARD */}
+      <section className="p-4 sm:p-5 bg-[var(--bg-card)] border border-[var(--border-color)] flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-colors">
+        <div className="flex items-center gap-4 min-w-0">
+          <div className="px-3 py-2.5 bg-[var(--bg-canvas)] border border-[var(--border-color)] rounded-xl shrink-0">
+            <HeartbeatPulseSvg streak={streakDays} showBpmLabel />
+          </div>
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm sm:text-base font-black text-white uppercase tracking-tight tabular-nums">
+                {streakDays}d Daily Pulse Streak
+              </h3>
+              {currentUser.streakActiveToday ? (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-black uppercase tracking-wider">
+                  <CheckCircle2 className="w-3 h-3" />
+                  <span>Logged Today</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-white/[0.05] border border-[var(--border-color)] text-[#9BA1A6] text-[10px] font-bold uppercase tracking-wider">
+                  Log 1 film or episode today to pulse
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-[#9BA1A6] mt-1">
+              Log any film or episode manually or via Stremio once per day to keep your cinema heartbeat alive.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-between sm:justify-end gap-3 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-[var(--border-color)]">
+          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-[var(--bg-canvas)] border border-[var(--border-color)]">
+            <Shield className={`w-4 h-4 ${streakShields > 0 ? 'text-[var(--accent)]' : 'text-[#9BA1A6]'}`} />
+            <div>
+              <span className="text-xs font-mono font-bold text-white tabular-nums block leading-none">
+                {streakShields}/{shieldsTotal} Shields
+              </span>
+              <span className="text-[10px] text-[#9BA1A6] uppercase tracking-wider font-semibold">
+                {isPro ? 'Pulse+ Protection' : 'Free Tier'}
+              </span>
+            </div>
+          </div>
+
+          {!isPro && (
+            <button
+              type="button"
+              onClick={() => setPulsePlusModalOpen(true)}
+              className="px-3 py-1.5 rounded-full bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-black border border-[var(--accent)]/40 text-[10px] font-black uppercase tracking-wider transition-colors"
+            >
+              Get 3 Shields
+            </button>
+          )}
+        </div>
+      </section>
+
       {/* PROFILE SUB-TABS: Overview & Top 4 | Friends & Community | Lists | Diary */}
-      <div className="flex items-center gap-1 p-1 bg-[#0a0a0c] border border-white/[0.08] overflow-x-auto no-scrollbar max-w-full w-fit">
+      <div className="flex items-center gap-1 p-1 bg-[var(--bg-card)] border border-[var(--border-color)] overflow-x-auto no-scrollbar max-w-full w-fit transition-colors">
         <button
           onClick={() => setActiveSubTab('overview')}
           className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
             activeSubTab === 'overview'
-              ? 'bg-[#F5C518] text-black'
+              ? 'bg-[var(--accent)] text-black'
               : 'text-[#9BA1A6] hover:text-white'
           }`}
         >
@@ -439,7 +602,7 @@ export const ProfileView: React.FC = () => {
           onClick={() => setActiveSubTab('friends')}
           className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
             activeSubTab === 'friends'
-              ? 'bg-[#F5C518] text-black'
+              ? 'bg-[var(--accent)] text-black'
               : 'text-[#9BA1A6] hover:text-white'
           }`}
         >
@@ -448,8 +611,8 @@ export const ProfileView: React.FC = () => {
             <span
               className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
                 activeSubTab === 'friends'
-                  ? 'bg-black text-[#F5C518]'
-                  : 'bg-[#F5C518] text-black'
+                  ? 'bg-black text-[var(--accent)]'
+                  : 'bg-[var(--accent)] text-black'
               }`}
             >
               {incomingFriendRequests.length}
@@ -460,7 +623,7 @@ export const ProfileView: React.FC = () => {
           onClick={() => setActiveSubTab('lists')}
           className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
             activeSubTab === 'lists'
-              ? 'bg-[#F5C518] text-black'
+              ? 'bg-[var(--accent)] text-black'
               : 'text-[#9BA1A6] hover:text-white'
           }`}
         >
@@ -470,7 +633,7 @@ export const ProfileView: React.FC = () => {
           onClick={() => setActiveSubTab('diary')}
           className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
             activeSubTab === 'diary'
-              ? 'bg-[#F5C518] text-black'
+              ? 'bg-[var(--accent)] text-black'
               : 'text-[#9BA1A6] hover:text-white'
           }`}
         >
@@ -481,10 +644,10 @@ export const ProfileView: React.FC = () => {
       {/* SUB-TAB 1: TOP 4 SHOWCASE */}
       {activeSubTab === 'overview' && (
         <section className="space-y-4 view-enter">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-color)] pb-3">
             <div>
               <div className="flex items-center gap-2">
-                <Heart className="w-4 h-4 text-[#F5C518] fill-current" />
+                <Heart className="w-4 h-4 text-[var(--accent)] fill-current" />
                 <h3 className="text-base sm:text-lg font-bold text-white tracking-tight uppercase">
                   Top 4 Showcase
                 </h3>
@@ -494,13 +657,13 @@ export const ProfileView: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-3">
-              <span className="text-xs text-[#9BA1A6] font-mono">
-                {favoriteIds.length} / 4 Selected
+              <span className="text-xs text-[#9BA1A6] font-mono tabular-nums">
+                {getCurrentTopFourItems().length} / 4 Selected
               </span>
               <button
                 type="button"
                 onClick={() => openFavoritePicker(null)}
-                className="px-3 py-1.5 bg-white/[0.06] hover:bg-[#F5C518] hover:text-black text-white border border-white/[0.12] text-[11px] font-bold uppercase tracking-wider transition-colors"
+                className="px-3 py-1.5 bg-white/[0.06] hover:bg-[var(--accent)] hover:text-black text-white border border-[var(--border-color)] text-[11px] font-bold uppercase tracking-wider transition-colors"
               >
                 Edit Top 4
               </button>
@@ -509,8 +672,7 @@ export const ProfileView: React.FC = () => {
 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-4">
             {[0, 1, 2, 3].map((slotIdx) => {
-              const slotMediaId = favoriteIds[slotIdx];
-              const media = slotMediaId ? getMediaById(slotMediaId) : undefined;
+              const media = resolveSlotItem(slotIdx);
               const isSlotMenuOpen = selectedSlotIdx === slotIdx;
 
               if (media) {
@@ -522,19 +684,19 @@ export const ProfileView: React.FC = () => {
                     }
                     className={`group relative aspect-[2/3] bg-black border cursor-pointer overflow-hidden transition-all duration-200 ${
                       isSlotMenuOpen
-                        ? 'border-[#F5C518] ring-1 ring-[#F5C518]'
-                        : 'border-white/[0.08] hover:border-[#F5C518]'
+                        ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]'
+                        : 'border-[var(--border-color)] hover:border-[var(--accent)]'
                     }`}
                   >
                     <img
-                      src={media.posterUrl}
+                      src={resolvePosterUrl(media.id, media.posterUrl, media)}
                       alt={media.title}
                       referrerPolicy="no-referrer"
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
 
                     {/* Slot Number Badge */}
-                    <span className="absolute top-2 left-2 px-2 py-0.5 bg-black/85 backdrop-blur-md border border-white/15 text-[10px] font-mono font-black text-[#F5C518]">
+                    <span className="absolute top-2 left-2 px-2 py-0.5 bg-black/85 backdrop-blur-md border border-white/15 text-[10px] font-mono font-black text-[var(--accent)]">
                       #{slotIdx + 1}
                     </span>
 
@@ -544,7 +706,9 @@ export const ProfileView: React.FC = () => {
                         <span className="text-xs font-bold text-white block truncate">
                           {media.title}
                         </span>
-                        <ImdbBadge score={media.imdbRating || media.rating} size="xs" />
+                        {(media.imdbRating || media.rating) > 0 && (
+                          <ImdbBadge score={media.imdbRating || media.rating} size="xs" />
+                        )}
                       </div>
                     )}
 
@@ -556,7 +720,7 @@ export const ProfileView: React.FC = () => {
                       >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
-                            <span className="text-[10px] font-mono font-black text-[#F5C518] uppercase">
+                            <span className="text-[10px] font-mono font-black text-[var(--accent)] uppercase">
                               Slot #{slotIdx + 1}
                             </span>
                             <p className="text-xs font-bold text-white line-clamp-2 leading-snug mt-0.5">
@@ -578,17 +742,21 @@ export const ProfileView: React.FC = () => {
                             type="button"
                             onClick={() => {
                               setSelectedSlotIdx(null);
-                              openMediaDetail(media);
+                              if (media.overview || media.genres.length > 0) {
+                                openMediaDetail(media);
+                              } else {
+                                fetchAndOpenMediaById(media.id, media.mediaType);
+                              }
                             }}
                             className="w-full py-2 px-2.5 bg-white/[0.08] hover:bg-white/[0.16] text-white text-[11px] font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors"
                           >
-                            <ExternalLink className="w-3 h-3 text-[#F5C518]" />
+                            <ExternalLink className="w-3 h-3 text-[var(--accent)]" />
                             <span>View Details</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => openFavoritePicker(slotIdx)}
-                            className="w-full py-2 px-2.5 bg-[#F5C518] hover:bg-amber-400 text-black text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors"
+                            className="w-full py-2 px-2.5 bg-[var(--accent)] hover:brightness-110 text-black text-[11px] font-black uppercase tracking-wider flex items-center justify-center gap-1.5 transition-colors"
                           >
                             <RefreshCw className="w-3 h-3" />
                             <span>Swap Title</span>
@@ -612,10 +780,10 @@ export const ProfileView: React.FC = () => {
                 <div
                   key={`empty_fav_${slotIdx}`}
                   onClick={() => openFavoritePicker(slotIdx)}
-                  className="aspect-[2/3] bg-[#0a0a0c] border border-dashed border-white/[0.12] hover:border-[#F5C518] flex flex-col items-center justify-center p-4 text-center cursor-pointer transition-colors group"
+                  className="aspect-[2/3] bg-[var(--bg-card)] border border-dashed border-[var(--border-color)] hover:border-[var(--accent)] flex flex-col items-center justify-center p-4 text-center cursor-pointer transition-colors group"
                 >
-                  <div className="w-10 h-10 bg-black flex items-center justify-center border border-white/[0.08] group-hover:border-[#F5C518] transition-colors mb-2">
-                    <Plus className="w-5 h-5 text-[#9BA1A6] group-hover:text-[#F5C518]" />
+                  <div className="w-10 h-10 bg-[var(--bg-canvas)] flex items-center justify-center border border-[var(--border-color)] group-hover:border-[var(--accent)] transition-colors mb-2">
+                    <Plus className="w-5 h-5 text-[#9BA1A6] group-hover:text-[var(--accent)]" />
                   </div>
                   <span className="text-xs font-bold text-white">+ Add Favorite</span>
                   <span className="text-[10px] text-[#9BA1A6] mt-0.5">Slot #{slotIdx + 1}</span>
@@ -718,7 +886,7 @@ export const ProfileView: React.FC = () => {
                 </h3>
               </div>
               <p className="text-xs text-[#9BA1A6] mt-0.5">
-                Find CinePulse members by @username, accept requests, and share watch logs
+                Find Pulse members by @username, accept requests, and share watch logs
               </p>
             </div>
           </div>
@@ -818,14 +986,14 @@ export const ProfileView: React.FC = () => {
                     type="text"
                     value={friendSearchQuery}
                     onChange={(e) => setFriendSearchQuery(e.target.value)}
-                    placeholder="Find CinePulse members by @username or display name (min 2 chars)..."
-                    className="w-full pl-10 pr-4 py-2.5 bg-black border border-white/[0.15] rounded-xl text-sm text-white placeholder:text-[#9BA1A6] focus:outline-none focus:border-[#F5C518]"
+                    placeholder="Find Pulse members by @username or display name (min 2 chars)..."
+                    className="w-full pl-10 pr-4 py-2.5 bg-[var(--bg-canvas)] border border-[var(--border-color)] rounded-xl text-sm text-white placeholder:text-[#9BA1A6] focus:outline-none focus:border-[var(--accent)]"
                   />
                 </div>
 
                 {friendSearchQuery.trim().length > 0 && friendSearchQuery.trim().length < 2 ? (
                   <p className="text-xs text-[#9BA1A6] py-1">
-                    Type at least 2 characters to search CinePulse members.
+                    Type at least 2 characters to search Pulse members.
                   </p>
                 ) : isSearchingFriends && friendSearchResults.length === 0 ? (
                   <p className="text-xs text-[#9BA1A6] py-2">Searching community members...</p>
@@ -1059,25 +1227,27 @@ export const ProfileView: React.FC = () => {
       {/* MULTI-SELECT TOP 4 FAVORITE PICKER MODAL */}
       {isFavoritePickerOpen && (
         <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/90 backdrop-blur-md">
-          <div className="relative w-full sm:max-w-xl max-h-[85vh] flex flex-col bg-[#0a0a0c] border-t sm:border border-white/[0.15] rounded-t-3xl sm:rounded-2xl overflow-hidden shadow-2xl">
+          <div className="relative w-full sm:max-w-xl max-h-[85vh] flex flex-col bg-[var(--bg-elevated)] border-t sm:border border-[var(--border-color)] rounded-t-3xl sm:rounded-2xl overflow-hidden shadow-2xl">
             {/* Sticky Header */}
-            <div className="shrink-0 p-4 sm:p-5 border-b border-white/[0.08] bg-black/60 space-y-3">
+            <div className="shrink-0 p-4 sm:p-5 border-b border-[var(--border-color)] bg-black/40 space-y-3">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="text-base sm:text-lg font-black text-white uppercase tracking-tight">
-                    Select Top 4 Favorites
+                    {activeSlotTarget !== null
+                      ? `Choose Slot #${activeSlotTarget + 1}`
+                      : 'Select Top 4 Favorites'}
                   </h3>
                   <p className="text-xs text-[#9BA1A6]">
-                    {activeSlotTarget !== null && draftFavorites.length >= 4
-                      ? `Pick a title to swap into Slot #${activeSlotTarget + 1}`
-                      : `Choose up to 4 distinct films or series (${draftFavorites.length}/4)`}
+                    {activeSlotTarget !== null
+                      ? `Tap any film or series to instantly assign it to Slot #${activeSlotTarget + 1}`
+                      : `Choose up to 4 distinct films or series (${draftItems.length}/4)`}
                   </p>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setIsFavoritePickerOpen(false)}
-                  className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-[#F5C518] hover:text-black border border-white/[0.15] text-white flex items-center justify-center transition-colors shrink-0"
+                  className="w-8 h-8 rounded-full bg-white/[0.06] hover:bg-[var(--accent)] hover:text-black border border-[var(--border-color)] text-white flex items-center justify-center transition-colors shrink-0"
                   aria-label="Close favorite picker"
                 >
                   <X className="w-4 h-4" />
@@ -1091,13 +1261,13 @@ export const ProfileView: React.FC = () => {
                   value={favSearchQuery}
                   onChange={(e) => setFavSearchQuery(e.target.value)}
                   placeholder="Search any title worldwide..."
-                  className="w-full pl-9 pr-3 py-2 bg-black border border-white/[0.15] text-xs text-white focus:outline-none focus:border-[#F5C518]"
+                  className="w-full pl-9 pr-3 py-2 bg-[var(--bg-canvas)] border border-[var(--border-color)] text-xs text-white focus:outline-none focus:border-[var(--accent)]"
                   autoFocus
                 />
               </div>
 
               {pickerWarning && (
-                <p className="text-[11px] font-semibold text-[#F5C518] bg-[#F5C518]/10 border border-[#F5C518]/30 px-2.5 py-1.5">
+                <p className="text-[11px] font-semibold text-[var(--accent)] bg-[var(--accent)]/10 border border-[var(--accent)]/30 px-2.5 py-1.5">
                   {pickerWarning}
                 </p>
               )}
@@ -1105,71 +1275,84 @@ export const ProfileView: React.FC = () => {
 
             {/* Scrollable Poster Grid */}
             <div className="flex-1 overflow-y-auto p-4 sm:p-5 no-scrollbar">
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 sm:gap-3">
-                {pickerResults.slice(0, 16).map((m) => {
-                  const rankIndex = draftFavorites.indexOf(m.id);
-                  const selected = rankIndex !== -1;
+              {isSearchingFavs && pickerResults.length === 0 ? (
+                <p className="text-xs text-[#9BA1A6] text-center py-8">Searching titles...</p>
+              ) : pickerResults.length === 0 ? (
+                <p className="text-xs text-[#9BA1A6] text-center py-8">
+                  No matching titles found. Try another search.
+                </p>
+              ) : (
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 sm:gap-3">
+                  {pickerResults.slice(0, 16).map((m) => {
+                    const rankIndex =
+                      activeSlotTarget !== null
+                        ? favoriteIds.indexOf(m.id)
+                        : draftItems.findIndex((item) => item.id === m.id);
+                    const selected = rankIndex !== -1;
 
-                  return (
-                    <button
-                      key={m.id}
-                      type="button"
-                      onClick={() => handleToggleDraftFavorite(m.id)}
-                      className={`group relative text-left border p-1.5 transition-all active:scale-95 ${
-                        selected
-                          ? 'bg-[#F5C518]/15 border-[#F5C518] ring-1 ring-[#F5C518]/60'
-                          : 'bg-black border-white/[0.08] hover:border-white/[0.3]'
-                      }`}
-                    >
-                      <div className="relative aspect-[2/3] overflow-hidden bg-neutral-900 mb-1.5">
-                        <img
-                          src={resolvePosterUrl(m.id, m.posterUrl, m)}
-                          alt={m.title}
-                          referrerPolicy="no-referrer"
-                          className="w-full h-full object-cover"
-                        />
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => handlePickFavoriteMedia(m)}
+                        className={`group relative text-left border p-1.5 transition-all active:scale-95 ${
+                          selected
+                            ? 'bg-[var(--accent)]/15 border-[var(--accent)] ring-1 ring-[var(--accent)]/60'
+                            : 'bg-[var(--bg-canvas)] border-[var(--border-color)] hover:border-[var(--accent)]/60'
+                        }`}
+                      >
+                        <div className="relative aspect-[2/3] overflow-hidden bg-neutral-900 mb-1.5">
+                          <img
+                            src={resolvePosterUrl(m.id, m.posterUrl, m)}
+                            alt={m.title}
+                            referrerPolicy="no-referrer"
+                            className="w-full h-full object-cover"
+                          />
 
-                        {selected && (
-                          <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-[#F5C518] text-black text-[10px] font-mono font-black shadow-lg">
-                            #{rankIndex + 1}
-                          </div>
-                        )}
-                      </div>
+                          {selected && (
+                            <div className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-[var(--accent)] text-black text-[10px] font-mono font-black shadow-lg">
+                              #{rankIndex + 1}
+                            </div>
+                          )}
+                        </div>
 
-                      <span className="text-[11px] font-bold text-white block truncate">
-                        {m.title}
-                      </span>
-                      <span className="text-[10px] font-mono text-[#9BA1A6]">
-                        {selected ? (
-                          <span className="text-[#F5C518] font-bold">Slot #{rankIndex + 1}</span>
-                        ) : (
-                          m.releaseYear
-                        )}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                        <span className="text-[11px] font-bold text-white block truncate">
+                          {m.title}
+                        </span>
+                        <span className="text-[10px] font-mono text-[#9BA1A6]">
+                          {selected ? (
+                            <span className="text-[var(--accent)] font-bold">Slot #{rankIndex + 1}</span>
+                          ) : (
+                            m.releaseYear
+                          )}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {/* Sticky Footer */}
-            <div className="shrink-0 px-4 sm:px-5 py-3.5 border-t border-white/[0.1] bg-[#0a0a0c] flex items-center justify-between gap-3">
+            <div className="shrink-0 px-4 sm:px-5 py-3.5 border-t border-[var(--border-color)] bg-[var(--bg-elevated)] flex items-center justify-between gap-3">
               <button
                 type="button"
                 onClick={() => setIsFavoritePickerOpen(false)}
-                className="px-4 py-2.5 bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.12] text-xs font-bold uppercase tracking-wider text-[#9BA1A6] hover:text-white transition-colors"
+                className="px-4 py-2.5 bg-white/[0.05] hover:bg-white/[0.1] border border-[var(--border-color)] text-xs font-bold uppercase tracking-wider text-[#9BA1A6] hover:text-white transition-colors"
               >
                 Cancel
               </button>
 
-              <button
-                type="button"
-                onClick={handleSaveTopFour}
-                className="flex-1 py-2.5 px-5 bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-transform active:scale-[0.99]"
-              >
-                <Check className="w-4 h-4 stroke-[3]" />
-                <span>Save Top 4 ({draftFavorites.length}/4)</span>
-              </button>
+              {activeSlotTarget === null && (
+                <button
+                  type="button"
+                  onClick={handleSaveTopFour}
+                  className="flex-1 py-2.5 px-5 bg-[var(--accent)] hover:brightness-110 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-transform active:scale-[0.99]"
+                >
+                  <Check className="w-4 h-4 stroke-[3]" />
+                  <span>Save Top 4 ({draftItems.length}/4)</span>
+                </button>
+              )}
             </div>
           </div>
         </div>

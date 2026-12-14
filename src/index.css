@@ -8,23 +8,53 @@
     --bg-from: #172554;
     --bg-via: #312e81;
     --bg-to: #000000;
-    --bg-gradient: radial-gradient(ellipse 95% 55% at 50% -10%, #172554aa 0%, #312e8148 45%, transparent 78%), linear-gradient(180deg, #17255438 0%, #000000 68%, #000000 100%);
+    --bg-canvas: #09090b;
+    --bg-surface: #0e0e12;
+    --bg-card: #121216;
+    --bg-elevated: #18181c;
+    --border-color: rgba(255, 255, 255, 0.1);
+    --accent: #FACC15;
+    --accent-glow: rgba(250, 204, 21, 0.22);
+    --card-blur: 16px;
+    --bg-gradient: radial-gradient(ellipse 95% 58% at 50% -10%, #172554cc 0%, #312e8166 44%, transparent 78%), linear-gradient(180deg, #17255442 0%, #000000 64%, #09090b 100%);
   }
 
   body {
     font-family: var(--font-body);
-    background-color: #000000;
+    background-color: var(--bg-canvas, #09090b);
     color: #ffffff;
     margin: 0;
     padding: 0;
     overflow-x: hidden;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    transition: background-color 350ms ease;
   }
 
   h1, h2, h3, h4, h5, h6 {
     font-family: var(--font-display);
     letter-spacing: -0.02em;
+  }
+}
+
+/* Living Heartbeat Pulse ECG waveform animation */
+@keyframes ecgPulse {
+  0% { transform: scale(1); opacity: 0.85; }
+  15% { transform: scale(1.12); opacity: 1; filter: drop-shadow(0 0 6px currentColor); }
+  30% { transform: scale(0.96); opacity: 0.9; }
+  45% { transform: scale(1.06); opacity: 1; }
+  60% { transform: scale(1); opacity: 0.85; }
+  100% { transform: scale(1); opacity: 0.85; }
+}
+
+.ecg-animated {
+  animation: ecgPulse var(--pulse-speed, 1.15s) infinite cubic-bezier(0.4, 0, 0.6, 1);
+  transform-origin: center;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ecg-animated {
+    animation: none;
   }
 }
 
@@ -111,14 +141,14 @@
   height: 6px;
 }
 ::-webkit-scrollbar-track {
-  background: #000000;
+  background: var(--bg-canvas, #000000);
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.16);
+  background: var(--border-color, rgba(255, 255, 255, 0.16));
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(245, 197, 24, 0.5);
+  background: var(--accent, #FACC15);
 }
 
 .no-scrollbar::-webkit-scrollbar {

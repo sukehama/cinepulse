@@ -67,12 +67,122 @@ import {
 } from '../lib/firebase';
 import {
   buildCssGradient,
+  DEFAULT_THEME_GRADIENT,
   parseThemeGradient,
   serializeThemeGradient,
 } from '../constants/themes';
 import { getCached, setCached } from '../lib/mediaCache';
 
 export type NavView = 'discover' | 'search' | 'diary' | 'watchlist' | 'lists' | 'profile';
+
+function getLocalDateStr(date: Date = new Date()): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function getDateStrDaysAgo(daysAgo: number): string {
+  const d = new Date();
+  d.setHours(12, 0, 0, 0);
+  d.setDate(d.getDate() - daysAgo);
+  return getLocalDateStr(d);
+}
+
+function computePulseStreak(history: WatchHistoryEntry[], maxShields: number) {
+  const loggedDates = new Set<string>();
+  let lastLoggedDate: string | undefined;
+
+  for (const entry of history) {
+    if (entry.undated || !entry.watchedAt) continue;
+    const match = String(entry.watchedAt).match(/^(\d{4}-\d{2}-\d{2})/);
+    if (!match) continue;
+    const dateStr = match[1];
+    loggedDates.add(dateStr);
+    if (!lastLoggedDate || dateStr > lastLoggedDate) {
+      lastLoggedDate = dateStr;
+    }
+  }
+
+  if (loggedDates.size === 0) {
+    return {
+      streakDays: 0,
+      lastLoggedDate: undefined,
+      streakActiveToday: false,
+      shieldsUsed: 0,
+      shieldsRemaining: maxShields,
+      shieldsTotal: maxShields,
+    };
+  }
+
+  const todayStr = getLocalDateStr();
+  const streakActiveToday = loggedDates.has(todayStr);
+
+  // Find the most recent logged day within the allowed shield window from today.
+  // Offset 0 = today, Offset 1 = yesterday (0 shields used yet since today isn't over),
+  // Offset 2 = 2 days ago (1 shield consumed for yesterday), etc.
+  let anchorOffset = -1;
+  for (let offset = 0; offset <= maxShields + 1; offset++) {
+    if (loggedDates.has(getDateStrDaysAgo(offset))) {
+      anchorOffset = offset;
+      break;
+    }
+  }
+
+  if (anchorOffset === -1) {
+    return {
+      streakDays: 0,
+      lastLoggedDate,
+      streakActiveToday,
+      shieldsUsed: 0,
+      shieldsRemaining: maxShields,
+      shieldsTotal: maxShields,
+    };
+  }
+
+  let shieldsUsed = Math.max(0, anchorOffset - 1);
+  if (shieldsUsed > maxShields) {
+    return {
+      streakDays: 0,
+      lastLoggedDate,
+      streakActiveToday,
+      shieldsUsed: 0,
+      shieldsRemaining: maxShields,
+      shieldsTotal: maxShields,
+    };
+  }
+
+  let streakDays = 0;
+  let cursorOffset = anchorOffset;
+  let pendingGap = 0;
+
+  // Walk backward through calendar history, counting logged days and bridging gaps up to maxShields
+  for (let step = 0; step < 3650; step++) {
+    const checkDate = getDateStrDaysAgo(cursorOffset);
+    if (loggedDates.has(checkDate)) {
+      shieldsUsed += pendingGap;
+      pendingGap = 0;
+      streakDays += 1;
+      cursorOffset += 1;
+    } else {
+      if (shieldsUsed + pendingGap + 1 <= maxShields) {
+        pendingGap += 1;
+        cursorOffset += 1;
+      } else {
+        break;
+      }
+    }
+  }
+
+  return {
+    streakDays,
+    lastLoggedDate,
+    streakActiveToday,
+    shieldsUsed,
+    shieldsRemaining: Math.max(0, maxShields - shieldsUsed),
+    shieldsTotal: maxShields,
+  };
+}
 
 function computeUserStats(history: WatchHistoryEntry[], mediaList: MediaItem[]) {
   const movieLogs = history.filter((h) => h.mediaType === 'movie');
@@ -187,6 +297,9 @@ interface AppContextType {
   setShowcaseModalOpen: (open: boolean) => void;
   isThemeModalOpen: boolean;
   setThemeModalOpen: (open: boolean) => void;
+  isPulsePlusModalOpen: boolean;
+  setPulsePlusModalOpen: (open: boolean) => void;
+  activatePulsePlus: () => Promise<void>;
   isAdminModalOpen: boolean;
   setAdminModalOpen: (open: boolean) => void;
   isWrappedModalOpen: boolean;
@@ -262,6 +375,8 @@ interface AppContextType {
   updateThemeGradient: (gradient: UserProfile['themeGradient']) => Promise<void>;
   toggleFavoriteFour: (mediaId: string) => Promise<void>;
   saveFavoriteFour: (favoriteIds: string[]) => Promise<void>;
+  updateTopFourSlot: (slotIndex: number, media: MediaItem | null) => Promise<void>;
+  saveTopFourSlots: (items: MediaItem[]) => Promise<void>;
   customPosters: Record<string, string>;
   setCustomPoster: (mediaId: string, posterUrl: string | null, mediaHint?: Partial<MediaItem>) => Promise<void>;
   resolvePosterUrl: (mediaId: string, fallbackUrl: string, mediaHint?: Partial<MediaItem>) => string;
@@ -384,6 +499,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [isSettingsModalOpen, setSettingsModalOpen] = useState(false);
   const [isShowcaseModalOpen, setShowcaseModalOpen] = useState(false);
   const [isThemeModalOpen, setThemeModalOpen] = useState(false);
+  const [isPulsePlusModalOpen, setPulsePlusModalOpen] = useState(false);
   const [isAdminModalOpen, setAdminModalOpen] = useState(false);
   const [isWrappedModalOpen, setWrappedModalOpen] = useState(false);
   const [selectedMemberUid, setSelectedMemberUid] = useState<string | null>(null);
@@ -602,24 +718,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Always derive exact live stats from watchHistory
+  // Always derive exact live stats & calendar streak from watchHistory
   const computedStats = useMemo(
     () => computeUserStats(watchHistory, mediaList),
     [watchHistory, mediaList]
   );
 
+  const isProMember = useMemo(() => {
+    const isRog =
+      rawUser.email === 'rogerstold@gmail.com' ||
+      firebaseUser?.email === 'rogerstold@gmail.com';
+    return isRog || Boolean(rawUser.isPro) || rawUser.tier === 'plus';
+  }, [rawUser.email, rawUser.isPro, rawUser.tier, firebaseUser?.email]);
+
+  const pulseStreak = useMemo(
+    () => computePulseStreak(watchHistory, isProMember ? 3 : 1),
+    [watchHistory, isProMember]
+  );
+
   const currentUser: UserProfile = useMemo(() => {
-    const isRog = rawUser.email === 'rogerstold@gmail.com' || firebaseUser?.email === 'rogerstold@gmail.com';
     return {
       ...rawUser,
-      isPro: isRog ? true : (rawUser.isPro ?? false),
-      tier: isRog ? 'plus' : (rawUser.tier ?? 'free'),
-      streakDays: rawUser.streakDays || 1,
-      streakShields: isRog ? 3 : (rawUser.streakShields ?? 1),
+      isPro: isProMember,
+      tier: isProMember ? 'plus' : 'free',
+      streakDays: pulseStreak.streakDays,
+      lastLoggedDate: pulseStreak.lastLoggedDate,
+      streakShields: pulseStreak.shieldsRemaining,
+      shieldsTotal: pulseStreak.shieldsTotal,
+      streakActiveToday: pulseStreak.streakActiveToday,
       customPosters,
       stats: computedStats,
     };
-  }, [rawUser, customPosters, computedStats, firebaseUser?.email]);
+  }, [rawUser, isProMember, pulseStreak, customPosters, computedStats]);
 
   const isAdmin = firebaseUser?.email === 'rogerstold@gmail.com' || currentUser.email === 'rogerstold@gmail.com';
 
@@ -682,11 +812,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Sync Atmosphere Theme CSS variables globally
   useEffect(() => {
-    const grad = rawUser.themeGradient;
+    const grad = rawUser.themeGradient || DEFAULT_THEME_GRADIENT;
     const root = document.documentElement;
-    root.style.setProperty('--bg-from', grad?.from || '#172554');
-    root.style.setProperty('--bg-via', grad?.via || grad?.from || '#312e81');
-    root.style.setProperty('--bg-to', grad?.to || '#000000');
+    root.style.setProperty('--bg-from', grad.from || DEFAULT_THEME_GRADIENT.from);
+    root.style.setProperty('--bg-via', grad.via || grad.from || DEFAULT_THEME_GRADIENT.via || '#312e81');
+    root.style.setProperty('--bg-to', grad.to || '#000000');
+    root.style.setProperty('--bg-canvas', grad.bgPrimary || '#09090b');
+    root.style.setProperty('--bg-surface', grad.bgCard || '#0e0e12');
+    root.style.setProperty('--bg-card', grad.bgCard || '#121216');
+    root.style.setProperty('--bg-elevated', grad.bgElevated || '#18181c');
+    root.style.setProperty('--border-color', grad.borderSubtle || 'rgba(255, 255, 255, 0.1)');
+    root.style.setProperty('--accent', grad.accentPrimary || '#FACC15');
+    root.style.setProperty('--accent-glow', grad.accentGlow || 'rgba(250, 204, 21, 0.22)');
+    root.style.setProperty('--card-blur', grad.cardBlur || '16px');
     root.style.setProperty('--bg-gradient', buildCssGradient(grad));
   }, [rawUser.themeGradient]);
 
@@ -793,6 +931,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               avatarUrl: data.photoURL || user.photoURL || prev.avatarUrl,
               bannerUrl: data.bannerUrl || prev.bannerUrl,
               bio: data.bio !== undefined ? data.bio : prev.bio,
+              isPro: Boolean(mainData?.isPro) || mainData?.tier === 'plus',
+              tier: mainData?.tier === 'plus' || mainData?.isPro ? 'plus' : 'free',
               favoriteFourIds: resolvedFavIds,
               topFour: rawTopFour,
               themeGradient: data.themeGradient
@@ -830,8 +970,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 )}&background=18181b&color=F5C518&size=256&bold=true`,
               bannerUrl:
                 'https://images.unsplash.com/photo-1489599849927-2ee91cede3ba?auto=format&fit=crop&w=1200&q=80',
-              bio: 'Film enthusiast & TV series tracker on CinePulse.',
-              themeGradient: 'Obsidian Noir',
+              bio: 'Film enthusiast & TV series tracker on Pulse.',
+              themeGradient: DEFAULT_THEME_GRADIENT.name,
               bannerGradient: 'black',
               favoriteIds: [],
               customPosters: {},
@@ -854,7 +994,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               avatarUrl: initialProfile.photoURL,
               bannerUrl: initialProfile.bannerUrl,
               bio: initialProfile.bio,
-              themeGradient: { name: 'Obsidian Noir', from: '#000000', to: '#0a0a0c' },
+              themeGradient: DEFAULT_THEME_GRADIENT,
               favoriteFourIds: [],
               customLists: [],
               stats: {
@@ -978,6 +1118,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             authorAvatar:
               data.authorAvatar ||
               `https://ui-avatars.com/api/?name=${encodeURIComponent(data.authorName || 'User')}&background=18181b&color=F5C518`,
+            isPro: Boolean(data.isPro),
             rating: typeof data.rating === 'number' ? data.rating : 8,
             content: data.content,
             hasSpoilers: Boolean(data.hasSpoilers),
@@ -1016,10 +1157,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             users: Array.isArray(data.users) ? data.users : [],
             requesterId: data.requesterId,
             recipientId: data.recipientId,
-            requesterName: data.requesterName || 'CinePulse Member',
+            requesterName: data.requesterName || 'Pulse Member',
             requesterHandle: data.requesterHandle || '@member',
             requesterAvatar: data.requesterAvatar || '',
-            recipientName: data.recipientName || 'CinePulse Member',
+            recipientName: data.recipientName || 'Pulse Member',
             recipientHandle: data.recipientHandle || '@member',
             recipientAvatar: data.recipientAvatar || '',
             status: data.status || 'pending',
@@ -2058,6 +2199,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       authorName: currentUser.name,
       authorHandle: currentUser.handle,
       authorAvatar: currentUser.avatarUrl,
+      isPro: Boolean(currentUser.isPro),
       rating,
       content: content.trim(),
       hasSpoilers,
@@ -2077,6 +2219,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           authorName: currentUser.name,
           authorHandle: currentUser.handle,
           authorAvatar: currentUser.avatarUrl,
+          isPro: Boolean(currentUser.isPro),
           rating,
           content: content.trim(),
           hasSpoilers,
@@ -2440,7 +2583,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const uData = userSnap.exists() ? userSnap.data() : {};
       const mData = profileMainSnap?.exists() ? profileMainSnap.data() : {};
 
-      const displayName = String(uData.displayName || 'CinePulse Member');
+      const displayName = String(uData.displayName || 'Pulse Member');
       const handle = String(uData.handle || '@member');
       const photoURL =
         uData.photoURL ||
@@ -2538,7 +2681,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         handle,
         photoURL,
         bannerUrl: uData.bannerUrl || undefined,
-        bio: uData.bio || 'CinePulse member',
+        bio: uData.bio || 'Pulse member',
         favoriteIds: favIds,
         topFour: resolvedTopFour,
         recentHistory: allHistory.slice(0, 10),
@@ -2805,14 +2948,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const buildTopFourPayload = (ids: string[]): TopFourItem[] => {
+  const activatePulsePlus = async () => {
+    setRawUser((prev) => ({
+      ...prev,
+      isPro: true,
+      tier: 'plus',
+      streakShields: 3,
+    }));
+    if (firebaseUser) {
+      const nowIso = new Date().toISOString();
+      try {
+        await setDoc(
+          doc(db, 'users', firebaseUser.uid, 'profile', 'main'),
+          {
+            uid: firebaseUser.uid,
+            isPro: true,
+            tier: 'plus',
+            streakShields: 3,
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+      } catch (err) {
+        handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}/profile/main`);
+      }
+    }
+  };
+
+  const toTopFourItem = (media: MediaItem): TopFourItem => ({
+    id: media.id,
+    ...(media.imdbId ? { imdbId: media.imdbId } : {}),
+    ...(media.tmdbId ? { tmdbId: media.tmdbId } : {}),
+    title: media.title,
+    mediaType: media.mediaType,
+    posterUrl: media.posterUrl || '',
+    releaseYear: media.releaseYear || 2024,
+  });
+
+  const buildTopFourPayload = (ids: string[], extraMedia: MediaItem[] = []): TopFourItem[] => {
     return ids.slice(0, 4).map((id) => {
-      const media = getMediaById(id);
+      const media = extraMedia.find((m) => m.id === id) || getMediaById(id);
       const existingTf = rawUser.topFour?.find((t) => t.id === id);
       return {
         id,
-        imdbId: media?.imdbId || existingTf?.imdbId,
-        tmdbId: media?.tmdbId || existingTf?.tmdbId,
+        ...(media?.imdbId || existingTf?.imdbId ? { imdbId: media?.imdbId || existingTf?.imdbId } : {}),
+        ...(media?.tmdbId || existingTf?.tmdbId ? { tmdbId: media?.tmdbId || existingTf?.tmdbId } : {}),
         title: media?.title || existingTf?.title || id,
         mediaType: media?.mediaType || existingTf?.mediaType || 'movie',
         posterUrl: media?.posterUrl || existingTf?.posterUrl || '',
@@ -2824,16 +3004,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const persistFavoriteFourDual = async (cleanIds: string[], topFour: TopFourItem[]) => {
     if (!firebaseUser) return;
     const nowIso = new Date().toISOString();
+    const sanitizedTopFour = topFour.map((item) => ({
+      id: item.id,
+      ...(item.imdbId ? { imdbId: item.imdbId } : {}),
+      ...(typeof item.tmdbId === 'number' && item.tmdbId > 0 ? { tmdbId: item.tmdbId } : {}),
+      title: item.title,
+      mediaType: item.mediaType,
+      posterUrl: item.posterUrl || '',
+      releaseYear: item.releaseYear || 2024,
+    }));
     try {
       const batch = writeBatch(db);
       batch.set(
         doc(db, 'users', firebaseUser.uid),
-        { favoriteIds: cleanIds, topFour, updatedAt: nowIso },
+        { favoriteIds: cleanIds, topFour: sanitizedTopFour, updatedAt: nowIso },
         { merge: true }
       );
       batch.set(
         doc(db, 'users', firebaseUser.uid, 'profile', 'main'),
-        { uid: firebaseUser.uid, favoriteIds: cleanIds, topFour, updatedAt: nowIso },
+        { uid: firebaseUser.uid, favoriteIds: cleanIds, topFour: sanitizedTopFour, updatedAt: nowIso },
         { merge: true }
       );
       await batch.commit();
@@ -2847,6 +3036,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const topFour = buildTopFourPayload(cleanIds);
     setRawUser((prev) => ({ ...prev, favoriteFourIds: cleanIds, topFour }));
     await persistFavoriteFourDual(cleanIds, topFour);
+  };
+
+  const saveTopFourSlots = async (items: MediaItem[]) => {
+    const deduped: MediaItem[] = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+      if (!item?.id || seen.has(item.id)) continue;
+      seen.add(item.id);
+      deduped.push(item);
+      if (deduped.length >= 4) break;
+    }
+    upsertMediaItems(deduped);
+    const cleanIds = deduped.map((m) => m.id);
+    const topFour = deduped.map(toTopFourItem);
+    setRawUser((prev) => ({ ...prev, favoriteFourIds: cleanIds, topFour }));
+    await persistFavoriteFourDual(cleanIds, topFour);
+  };
+
+  const updateTopFourSlot = async (slotIndex: number, media: MediaItem | null) => {
+    const currentTopFour: TopFourItem[] =
+      rawUser.topFour && rawUser.topFour.length > 0
+        ? [...rawUser.topFour]
+        : buildTopFourPayload(rawUser.favoriteFourIds || []);
+
+    if (media === null) {
+      const nextTopFour = currentTopFour.filter((_, idx) => idx !== slotIndex).slice(0, 4);
+      const nextIds = nextTopFour.map((t) => t.id);
+      setRawUser((prev) => ({ ...prev, favoriteFourIds: nextIds, topFour: nextTopFour }));
+      await persistFavoriteFourDual(nextIds, nextTopFour);
+      return;
+    }
+
+    upsertMediaItems([media]);
+    const nextEntry = toTopFourItem(media);
+    // Remove duplicate if same media is already in another slot, keeping slot ordering intact
+    const nextList = [...currentTopFour];
+    const existingDuplicateIdx = nextList.findIndex(
+      (item, idx) => idx !== slotIndex && item.id === media.id
+    );
+    if (slotIndex >= 0 && slotIndex < nextList.length) {
+      nextList[slotIndex] = nextEntry;
+    } else {
+      nextList.push(nextEntry);
+    }
+    const finalTopFour = (
+      existingDuplicateIdx !== -1
+        ? nextList.filter((_, idx) => idx !== existingDuplicateIdx)
+        : nextList
+    ).slice(0, 4);
+    const finalIds = finalTopFour.map((t) => t.id);
+
+    setRawUser((prev) => ({ ...prev, favoriteFourIds: finalIds, topFour: finalTopFour }));
+    await persistFavoriteFourDual(finalIds, finalTopFour);
   };
 
   const toggleFavoriteFour = async (mediaId: string) => {
@@ -4142,6 +4384,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setShowcaseModalOpen,
         isThemeModalOpen,
         setThemeModalOpen,
+        isPulsePlusModalOpen,
+        setPulsePlusModalOpen,
+        activatePulsePlus,
         isAdminModalOpen,
         setAdminModalOpen,
         isWrappedModalOpen,
@@ -4184,6 +4429,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateThemeGradient,
         toggleFavoriteFour,
         saveFavoriteFour,
+        updateTopFourSlot,
+        saveTopFourSlots,
         customPosters,
         setCustomPoster,
         resolvePosterUrl,

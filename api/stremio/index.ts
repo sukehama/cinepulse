@@ -780,9 +780,9 @@ export async function handleStremioRequest(
     return sendJson(res, 200, {
       id: `com.cinepulse.scrobbler.${userId.slice(0, 16).toLowerCase()}`,
       version: '1.0.0',
-      name: 'CinePulse Scrobbler',
+      name: 'Pulse Scrobbler',
       description:
-        'Syncs your Stremio playback into CinePulse Continue Watching and auto-completes movies & episodes in the final 20 minutes.',
+        'Syncs your Stremio playback into Pulse Continue Watching and auto-completes movies & episodes in the final 20 minutes.',
       resources: ['subtitles'],
       types: ['movie', 'series'],
       idPrefixes: ['tt'],

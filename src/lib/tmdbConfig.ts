@@ -53,7 +53,7 @@ export function isTmdbClientConfigured(): boolean {
 
 export function buildAvatarFallback(name: string, size: number = 185): string {
   return `https://ui-avatars.com/api/?name=${encodeURIComponent(
-    name || 'CinePulse'
+    name || 'Pulse'
   )}&background=18181b&color=F5C518&size=${size}&bold=true`;
 }
 

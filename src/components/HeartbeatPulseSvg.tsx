@@ -8,12 +8,11 @@ interface HeartbeatPulseSvgProps {
 
 export const HeartbeatPulseSvg: React.FC<HeartbeatPulseSvgProps> = ({
   streak,
-  className = 'w-6 h-6 text-[#FACC15]',
+  className = 'w-6 h-6 text-[var(--accent)]',
   showBpmLabel = false,
 }) => {
-  // Determine BPM and animation duration based on streak
-  let bpm = 55;
-  let animDuration = 1.35; // seconds per pulse cycle
+  let bpm = streak <= 0 ? 0 : 55;
+  let animDuration = 1.35;
   let isElectric = false;
 
   if (streak >= 30) {
@@ -37,38 +36,29 @@ export const HeartbeatPulseSvg: React.FC<HeartbeatPulseSvgProps> = ({
         viewBox="0 0 100 40"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className={`${className} ${isElectric ? 'drop-shadow-[0_0_8px_rgba(250,204,21,0.85)]' : ''}`}
-        style={{ animationDuration: `${animDuration}s` }}
+        className={`${className} ${isElectric ? 'drop-shadow-[0_0_8px_var(--accent-glow)]' : ''}`}
       >
-        <style>
-          {`
-            @keyframes ecgPulse {
-              0% { transform: scale(1); opacity: 0.85; }
-              15% { transform: scale(1.12); opacity: 1; filter: drop-shadow(0 0 6px currentColor); }
-              30% { transform: scale(0.96); opacity: 0.9; }
-              45% { transform: scale(1.06); opacity: 1; }
-              60% { transform: scale(1); opacity: 0.85; }
-              100% { transform: scale(1); opacity: 0.85; }
-            }
-            .ecg-animated {
-              animation: ecgPulse var(--pulse-speed, 1.15s) infinite cubic-bezier(0.4, 0, 0.6, 1);
-              transform-origin: center;
-            }
-          `}
-        </style>
-        <g className="ecg-animated" style={{ '--pulse-speed': `${animDuration}s` } as React.CSSProperties}>
+        <g
+          className={streak > 0 ? 'ecg-animated' : ''}
+          style={{ '--pulse-speed': `${animDuration}s` } as React.CSSProperties}
+        >
           <path
-            d="M 2 20 L 22 20 L 32 10 L 42 32 L 52 14 L 62 25 L 72 20 L 98 20"
+            d={
+              streak > 0
+                ? 'M 2 20 L 22 20 L 32 10 L 42 32 L 52 14 L 62 25 L 72 20 L 98 20'
+                : 'M 2 20 L 36 20 L 44 17 L 52 23 L 60 20 L 98 20'
+            }
             stroke="currentColor"
             strokeWidth="3.2"
             strokeLinecap="round"
             strokeLinejoin="round"
+            opacity={streak > 0 ? 1 : 0.55}
           />
         </g>
       </svg>
       {showBpmLabel && (
-        <span className="text-[10px] font-mono font-bold tracking-wider text-[#FACC15] tabular-nums">
-          {bpm} BPM
+        <span className="text-[10px] font-mono font-bold tracking-wider text-[var(--accent)] tabular-nums">
+          {bpm > 0 ? `${bpm} BPM` : 'RESTING'}
         </span>
       )}
     </div>

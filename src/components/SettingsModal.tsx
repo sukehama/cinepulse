@@ -587,7 +587,7 @@ export const SettingsModal: React.FC = () => {
             <div className="space-y-4 text-xs text-[#9BA1A6]">
               <div className="p-4 bg-black border border-white/[0.1] rounded-xl space-y-3">
                 <span className="font-bold text-sm text-white block">
-                  Export CinePulse Library Backup
+                  Export Pulse Library Backup
                 </span>
                 <p className="text-[#9BA1A6]">
                   Download a full JSON backup of your watch diary, ratings, reviews, and watchlist.
@@ -640,7 +640,7 @@ export const SettingsModal: React.FC = () => {
                   </span>
                 </div>
                 <p className="leading-relaxed">
-                  CinePulse indexes global cinema and television metadata, IMDb ratings, Rotten Tomatoes Tomatometer scores, full cast biographies, and episode guides across every release worldwide.
+                  Pulse indexes global cinema and television metadata, IMDb ratings, Rotten Tomatoes Tomatometer scores, full cast biographies, and episode guides across every release worldwide.
                 </p>
               </div>
             </div>

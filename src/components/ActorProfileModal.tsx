@@ -120,7 +120,7 @@ export const ActorProfileModal: React.FC = () => {
   ];
 
   return (
-    <div className="fixed inset-0 z-[70] flex items-end sm:items-center justify-center sm:p-4 md:p-6 overflow-y-auto bg-black/90 backdrop-blur-xl animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-[88] flex items-end sm:items-center justify-center sm:p-4 md:p-6 overflow-y-auto bg-black/90 backdrop-blur-xl animate-in fade-in duration-150">
       <div className="relative w-full sm:max-w-4xl max-h-[92vh] overflow-y-auto bg-[#0A0A0C] border-t sm:border border-white/[0.12] rounded-t-3xl sm:rounded-2xl shadow-2xl no-scrollbar">
         {/* Sticky Minimal Header */}
         <div className="sticky top-0 z-30 h-14 px-5 sm:px-7 flex items-center justify-between gap-3 bg-[#0A0A0C]/90 backdrop-blur-xl border-b border-white/[0.08]">

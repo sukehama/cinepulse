@@ -34,7 +34,7 @@ export async function testConnection() {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('CinePulse: Firestore client appears offline. Please check connection/rules.');
+      console.warn('Pulse: Firestore client appears offline. Please check connection/rules.');
     }
   }
 }

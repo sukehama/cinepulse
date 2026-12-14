@@ -1,4 +1,5 @@
 import React from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Navbar } from './components/Navbar';
 import { DiscoverView } from './pages/DiscoverView';
@@ -18,16 +19,20 @@ import { AuthModal } from './components/AuthModal';
 import { UserProfileModal } from './components/UserProfileModal';
 import { AdminPanelModal } from './components/AdminPanelModal';
 import { Wrapped2026Modal } from './components/Wrapped2026Modal';
+import { PulsePlusModal } from './components/PulsePlusModal';
 import { LaunchSplash } from './components/LaunchSplash';
 
 const AppContent: React.FC = () => {
   const { currentView, currentUser } = useApp();
 
   const theme = currentUser.themeGradient;
-  const fallbackBg = `radial-gradient(ellipse 95% 55% at 50% -10%, ${theme.from || '#172554'}aa 0%, ${(theme.via || theme.from || '#312e81')}48 45%, transparent 78%), linear-gradient(180deg, ${theme.from || '#172554'}38 0%, ${theme.to || '#000000'} 68%, #000000 100%)`;
+  const fallbackBg = `radial-gradient(ellipse 95% 58% at 50% -10%, ${theme.from || '#172554'}cc 0%, ${(theme.via || theme.from || '#312e81')}66 44%, transparent 78%), linear-gradient(180deg, ${theme.from || '#172554'}42 0%, ${theme.to || '#000000'} 64%, ${theme.bgPrimary || '#09090b'} 100%)`;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#000000] text-white relative selection:bg-[#F5C518] selection:text-black">
+    <div
+      className="min-h-screen flex flex-col text-white relative selection:bg-[var(--accent)] selection:text-black transition-colors duration-300"
+      style={{ backgroundColor: 'var(--bg-canvas, #09090b)' }}
+    >
       {/* Global Atmosphere Gradient Layer driven by --bg-gradient */}
       <div
         className="fixed inset-0 pointer-events-none transition-all duration-700 z-0"
@@ -42,12 +47,22 @@ const AppContent: React.FC = () => {
 
       {/* Main Viewport Container with pt-24 top offset and pb-28 mobile clearance for floating pill */}
       <main className="relative z-10 flex-1 min-w-0 pt-24 pb-28 md:pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
-        {currentView === 'discover' && <DiscoverView />}
-        {currentView === 'search' && <SearchView />}
-        {currentView === 'diary' && <DiaryView />}
-        {currentView === 'watchlist' && <WatchlistView />}
-        {currentView === 'lists' && <ListsView />}
-        {currentView === 'profile' && <ProfileView />}
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={currentView}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+          >
+            {currentView === 'discover' && <DiscoverView />}
+            {currentView === 'search' && <SearchView />}
+            {currentView === 'diary' && <DiaryView />}
+            {currentView === 'watchlist' && <WatchlistView />}
+            {currentView === 'lists' && <ListsView />}
+            {currentView === 'profile' && <ProfileView />}
+          </motion.div>
+        </AnimatePresence>
       </main>
 
       {/* Global Interactive Modals */}
@@ -57,6 +72,7 @@ const AppContent: React.FC = () => {
       <SettingsModal />
       <ProfileShowcaseModal />
       <ThemeSelectorModal />
+      <PulsePlusModal />
       <AuthModal />
       <UserProfileModal />
       <AdminPanelModal />

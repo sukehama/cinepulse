@@ -63,7 +63,7 @@ export const UserProfileModal: React.FC = () => {
 
   const displayProfile: MemberFullProfile = profile || {
     uid: selectedMemberUid,
-    displayName: selectedMemberSeed?.displayName || 'CinePulse Member',
+    displayName: selectedMemberSeed?.displayName || 'Pulse Member',
     handle: selectedMemberSeed?.handle || '@cinephile',
     photoURL:
       selectedMemberSeed?.photoURL ||

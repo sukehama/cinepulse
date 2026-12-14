@@ -63,7 +63,7 @@ export const AuthModal: React.FC = () => {
             </div>
             <div>
               <h2 className="text-base font-black text-white uppercase tracking-tight">
-                {mode === 'signin' ? 'Sign In to CinePulse' : 'Create Account'}
+                {mode === 'signin' ? 'Sign In to Pulse' : 'Create Account'}
               </h2>
               <p className="text-[11px] text-[#9BA1A6]">
                 Sync diary logs, ratings, lists &amp; friends
@@ -235,7 +235,7 @@ export const AuthModal: React.FC = () => {
               className="w-full py-3 rounded-xl bg-[#F5C518] hover:bg-amber-400 disabled:opacity-60 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 transition-transform active:scale-[0.99]"
             >
               {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{mode === 'signin' ? 'Sign In with Email' : 'Create CinePulse Account'}</span>
+              <span>{mode === 'signin' ? 'Sign In with Email' : 'Create Pulse Account'}</span>
             </button>
           </form>
         </div>

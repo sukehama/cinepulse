@@ -63,7 +63,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           handleOpen();
         }
       }}
-      className="group relative flex flex-col bg-[#0a0a0c] border border-white/[0.08] hover:border-[#F5C518]/60 hover:shadow-[0_12px_32px_-8px_rgba(245,197,24,0.14)] transition-all duration-200 ease-out hover:-translate-y-0.5 cursor-pointer text-left"
+      className="group relative flex flex-col bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--accent)] hover:shadow-[0_12px_32px_-8px_var(--accent-glow)] transition-all duration-200 ease-out hover:-translate-y-0.5 cursor-pointer text-left"
     >
       {/* Edge-to-Edge Poster Image Container (2:3 Aspect Ratio) */}
       <div className="relative w-full aspect-[2/3] bg-black overflow-hidden select-none">
@@ -91,7 +91,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           <span
             className={`px-2 py-0.5 rounded-full text-[9px] font-black tracking-widest uppercase backdrop-blur-md border ${
               media.mediaType === 'tv'
-                ? 'bg-black/80 text-[#F5C518] border-[#F5C518]/30'
+                ? 'bg-black/80 text-[var(--accent)] border-[var(--border-color)]'
                 : 'bg-black/80 text-white/90 border-white/15'
             }`}
           >
@@ -99,7 +99,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           </span>
           {watched && (
             <span
-              className="w-5 h-5 rounded-full bg-[#F5C518] text-black flex items-center justify-center shadow"
+              className="w-5 h-5 rounded-full bg-[var(--accent)] text-black flex items-center justify-center shadow"
               title="Watched"
             >
               <Check className="w-3 h-3 stroke-[3]" />
@@ -110,7 +110,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
         {/* Frosted-Glass Match Pill (Bottom-Left) when personalized matchPercent is present */}
         {!unreleased && typeof matchPercent === 'number' && matchPercent > 0 && (
           <div className="absolute bottom-2 left-2 z-10 pointer-events-none md:group-hover:opacity-0 transition-opacity">
-            <span className="px-2 py-0.5 rounded-full bg-black/75 backdrop-blur-md border border-[#F5C518]/45 text-[#F5C518] text-[10px] font-mono font-black tracking-tight shadow-lg">
+            <span className="px-2 py-0.5 rounded-full bg-black/75 backdrop-blur-md border border-[var(--accent)]/45 text-[var(--accent)] text-[10px] font-mono font-black tracking-tight shadow-lg tabular-nums">
               ✦ {matchPercent}%
             </span>
           </div>
@@ -128,8 +128,8 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             aria-label={`Watchlist ${media.title}`}
             className={`absolute top-2 right-2 z-20 w-7 h-7 rounded-full backdrop-blur-md border flex items-center justify-center shadow-lg active:scale-90 transition-all md:opacity-0 md:group-hover:opacity-100 ${
               inWatchlist
-                ? 'bg-[#F5C518] border-[#F5C518] text-black'
-                : 'bg-black/75 border-white/20 text-white hover:border-[#F5C518] hover:text-[#F5C518]'
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-black'
+                : 'bg-black/75 border-white/20 text-white hover:border-[var(--accent)] hover:text-[var(--accent)]'
             }`}
           >
             <Bell className="w-3.5 h-3.5" />
@@ -143,7 +143,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
             }}
             title="Quick Log"
             aria-label={`Log ${media.title}`}
-            className="absolute top-2 right-2 z-20 w-7 h-7 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-[#F5C518] hover:bg-[#F5C518] hover:text-black md:opacity-0 md:group-hover:opacity-100 flex items-center justify-center shadow-lg active:scale-90 transition-all"
+            className="absolute top-2 right-2 z-20 w-7 h-7 rounded-full bg-black/75 backdrop-blur-md border border-white/20 text-[var(--accent)] hover:bg-[var(--accent)] hover:text-black md:opacity-0 md:group-hover:opacity-100 flex items-center justify-center shadow-lg active:scale-90 transition-all"
           >
             <Plus className="w-3.5 h-3.5 stroke-[2.75]" />
           </button>
@@ -161,8 +161,8 @@ export const MediaCard: React.FC<MediaCardProps> = ({
               unreleased ? 'flex-1 py-1.5 px-2.5 text-[10px] font-black uppercase tracking-wider gap-1.5' : 'w-8 h-8'
             } flex items-center justify-center border backdrop-blur-md transition-colors ${
               inWatchlist
-                ? 'bg-[#F5C518] border-[#F5C518] text-black'
-                : 'bg-black/80 border-white/20 text-white hover:border-[#F5C518] hover:text-[#F5C518]'
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-black'
+                : 'bg-black/80 border-white/20 text-white hover:border-[var(--accent)] hover:text-[var(--accent)]'
             }`}
             title={inWatchlist ? 'Remove from Watchlist' : 'Save to Watchlist'}
             aria-label="Toggle Watchlist"
@@ -179,7 +179,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
                 openLogModal(media);
               }}
               title="Log as Watched"
-              className="flex-1 py-1.5 px-2.5 bg-[#F5C518] hover:bg-amber-400 text-black text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 shadow-xl active:scale-95 transition-colors"
+              className="flex-1 py-1.5 px-2.5 bg-[var(--accent)] hover:brightness-110 text-black text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 shadow-xl active:scale-95 transition-all"
             >
               <Plus className="w-3 h-3 stroke-[3]" />
               <span>Log</span>
@@ -189,9 +189,9 @@ export const MediaCard: React.FC<MediaCardProps> = ({
       </div>
 
       {/* Metadata & Ratings cleanly below poster */}
-      <div className="p-3 flex flex-col justify-between flex-1 bg-[#0a0a0c]">
+      <div className="p-3 flex flex-col justify-between flex-1 bg-[var(--bg-card)] transition-colors duration-300">
         <div>
-          <h4 className="text-xs sm:text-sm font-semibold text-white line-clamp-1 group-hover:text-[#F5C518] transition-colors tracking-tight">
+          <h4 className="text-xs sm:text-sm font-semibold text-white line-clamp-1 group-hover:text-[var(--accent)] transition-colors tracking-tight">
             {media.title}
           </h4>
 
@@ -204,7 +204,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
           {!showCriticBadgesOnCards && (
             <div className="mt-1 flex items-center gap-1.5 min-h-[20px]">
               {unreleased ? (
-                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.12] text-[10px] font-mono font-semibold text-zinc-400">
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full bg-white/[0.06] border border-[var(--border-color)] text-[10px] font-mono font-semibold text-zinc-400">
                   {releaseStatusLabel}
                 </span>
               ) : (
@@ -213,7 +213,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
                   {typeof userScore === 'number' && userScore > 0 && (
                     <>
                       <span aria-hidden="true" className="text-white/25">·</span>
-                      <span className="inline-flex items-center gap-0.5 text-[#F5C518] font-bold">
+                      <span className="inline-flex items-center gap-0.5 text-[var(--accent)] font-bold">
                         <Star className="w-3 h-3 fill-current shrink-0" />
                         <span>{userScore.toFixed(1)}</span>
                       </span>
@@ -233,7 +233,7 @@ export const MediaCard: React.FC<MediaCardProps> = ({
 
         {/* Optional Critic Badges Strip (only when enabled in Settings → Catalog) */}
         {showCriticBadgesOnCards && (
-          <div className="flex items-center justify-between gap-1 mt-2.5 pt-2 border-t border-white/[0.06] min-h-[26px]">
+          <div className="flex items-center justify-between gap-1 mt-2.5 pt-2 border-t border-[var(--border-color)] min-h-[26px]">
             <RatingStrip
               media={{
                 releaseDate: media.releaseDate,

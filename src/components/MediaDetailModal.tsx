@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
+import { motion } from 'motion/react';
 import {
   X,
   Star,
@@ -17,17 +18,21 @@ import {
   ThumbsUp,
   Film,
   Layers,
-  ExternalLink,
   Tv,
-  Users,
   ChevronDown,
   ChevronUp,
+  Crown,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { WatchProvider } from '../types';
-import { normalizeProviderBaseName } from '../lib/tmdbClient';
+import { Episode, MediaItem, WatchProvider } from '../types';
+import {
+  fetchTmdbRecommendationsClient,
+  normalizeProviderBaseName,
+  resolveTmdbIdClient,
+} from '../lib/tmdbClient';
 import { RatingStrip, isUnreleased } from './RatingBadges';
 import { PosterPickerModal } from './PosterPickerModal';
+import { EpisodeDetailModal } from './EpisodeDetailModal';
 
 interface RgbColor {
   r: number;
@@ -185,6 +190,12 @@ export const MediaDetailModal: React.FC = () => {
   const [isFriendsRatedExpanded, setIsFriendsRatedExpanded] = useState<boolean>(false);
   const [showAllProviders, setShowAllProviders] = useState<boolean>(false);
   const [logoStatus, setLogoStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
+  const [selectedEpisodeModal, setSelectedEpisodeModal] = useState<{
+    episode: Episode;
+    seasonNumber: number;
+  } | null>(null);
+  const [liveRecs, setLiveRecs] = useState<MediaItem[]>([]);
+  const [loadingRecs, setLoadingRecs] = useState<boolean>(false);
 
   // Movie inline 5-star scrubber state (movies only — TV uses calculated episode average)
   const starTrackRef = useRef<HTMLDivElement>(null);
@@ -229,8 +240,70 @@ export const MediaDetailModal: React.FC = () => {
     setShowReviewForm(false);
     setInlineHoverRating(null);
     setPoppedMovieStar(null);
+    setSelectedEpisodeModal(null);
     setLogoStatus(selectedMedia?.logoUrl ? 'loading' : 'error');
   }, [selectedMedia?.id]);
+
+  // Live per-title TMDB recommendations (strictly per opened title, no static fallback)
+  useEffect(() => {
+    if (!selectedMedia) {
+      setLiveRecs([]);
+      setLoadingRecs(false);
+      return;
+    }
+    let cancelled = false;
+    setLiveRecs([]);
+    setLoadingRecs(true);
+
+    (async () => {
+      try {
+        const resolvedTmdbId =
+          selectedMedia.tmdbId && selectedMedia.tmdbId > 0
+            ? selectedMedia.tmdbId
+            : await resolveTmdbIdClient(
+                selectedMedia.id,
+                selectedMedia.mediaType,
+                selectedMedia.tmdbId,
+                selectedMedia.imdbId,
+                selectedMedia.title
+              );
+        if (!resolvedTmdbId || cancelled) return;
+
+        const rawRecs = await fetchTmdbRecommendationsClient(
+          resolvedTmdbId,
+          selectedMedia.mediaType
+        );
+        if (cancelled) return;
+
+        const currentTitleNorm = selectedMedia.title.trim().toLowerCase();
+        const filtered = rawRecs
+          .filter((rec) => {
+            if (rec.id === selectedMedia.id) return false;
+            if (rec.tmdbId && rec.tmdbId === resolvedTmdbId) return false;
+            if (rec.title.trim().toLowerCase() === currentTitleNorm) return false;
+            if (isWatched(rec.id)) return false;
+            return true;
+          })
+          .slice(0, 4);
+
+        setLiveRecs(filtered);
+      } catch {
+        if (!cancelled) setLiveRecs([]);
+      } finally {
+        if (!cancelled) setLoadingRecs(false);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    selectedMedia?.id,
+    selectedMedia?.tmdbId,
+    selectedMedia?.imdbId,
+    selectedMedia?.mediaType,
+    selectedMedia?.title,
+  ]);
 
   // Fetch season episodes on demand when viewing Season & Episode Guide
   useEffect(() => {
@@ -457,15 +530,12 @@ export const MediaDetailModal: React.FC = () => {
       : undefined;
   const communityUserScore = getCommunityUserScore(selectedMedia);
 
-  const recommendations = mediaList
-    .filter(
-      (m) =>
-        m.id !== selectedMedia.id &&
-        m.genres.some((g) => selectedMedia.genres.includes(g))
-    )
-    .slice(0, 4);
+  const recommendations = liveRecs;
 
-  const reviews = getReviewsForMedia(selectedMedia.id);
+  const rawReviews = getReviewsForMedia(selectedMedia.id);
+  const reviews = [...rawReviews].sort(
+    (a, b) => Number(Boolean(b.isPro)) - Number(Boolean(a.isPro))
+  );
 
   // Instant Movie 5-Star Pointer Handlers with Spring Pop
   const computeMovieStar = (clientX: number): number => {
@@ -585,10 +655,20 @@ export const MediaDetailModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto bg-black/90 backdrop-blur-xl animate-in fade-in duration-200">
-      <div className="film-grain relative w-full sm:max-w-4xl max-h-[94vh] sm:max-h-[92vh] overflow-y-auto bg-[#09090B] border-t sm:border border-white/[0.14] rounded-t-3xl sm:rounded-2xl shadow-2xl no-scrollbar">
+    <div
+      className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto bg-black/90 backdrop-blur-xl animate-in fade-in duration-200"
+      onClick={closeMediaDetail}
+    >
+      <motion.div
+        key={selectedMedia.id}
+        initial={{ opacity: 0, scale: 0.97, y: 14 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+        onClick={(e) => e.stopPropagation()}
+        className="film-grain relative w-full sm:max-w-4xl max-h-[94vh] sm:max-h-[92vh] overflow-y-auto bg-[var(--bg-canvas)] border-t sm:border border-[var(--border-color)] rounded-t-3xl sm:rounded-2xl shadow-2xl no-scrollbar"
+      >
         {/* STICKY TOP BAR: Title · Year + Close Button */}
-        <div className="sticky top-0 z-40 h-14 px-4 sm:px-6 flex items-center justify-between gap-3 bg-[#09090B]/85 backdrop-blur-xl border-b border-white/[0.08]">
+        <div className="sticky top-0 z-40 h-14 px-4 sm:px-6 flex items-center justify-between gap-3 bg-[var(--bg-canvas)]/88 backdrop-blur-xl border-b border-[var(--border-color)]">
           <div className="flex items-center gap-2 min-w-0 text-xs">
             <span className="font-bold text-white truncate">{selectedMedia.title}</span>
             <span aria-hidden="true" className="text-white/25">•</span>
@@ -598,17 +678,17 @@ export const MediaDetailModal: React.FC = () => {
           <button
             type="button"
             onClick={closeMediaDetail}
-            className="w-10 h-10 rounded-full bg-white/[0.06] hover:bg-[#F5C518] hover:text-black text-white flex items-center justify-center border border-white/15 transition-colors shrink-0"
+            className="w-10 h-10 rounded-full bg-white/[0.06] hover:bg-[var(--accent)] hover:text-black text-white flex items-center justify-center border border-[var(--border-color)] transition-colors shrink-0"
             aria-label="Close details"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* CINEPULSE HERO HEADER: Crisp #09090B Fade + Poster-Only Diffused Ambient Halo */}
-        <div className="relative z-10 overflow-hidden bg-[#09090B]">
+        {/* PULSE HERO HEADER: Crisp Canvas Fade + Poster-Only Diffused Ambient Halo */}
+        <div className="relative z-10 overflow-hidden bg-[var(--bg-canvas)]">
           {/* Widescreen Backdrop Banner */}
-          <div className="relative h-52 sm:h-72 w-full overflow-hidden bg-[#09090B]">
+          <div className="relative h-52 sm:h-72 w-full overflow-hidden bg-[var(--bg-canvas)]">
             {isPlayingTrailer && selectedMedia.trailerYoutubeId ? (
               <div className="relative z-20 w-full h-full bg-black">
                 <iframe
@@ -777,29 +857,39 @@ export const MediaDetailModal: React.FC = () => {
 
                 {/* Vector Score Badges Row */}
                 <div className="pt-0.5">
-                  <RatingStrip
-                    media={{
-                      releaseDate: selectedMedia.releaseDate,
-                      releaseYear: selectedMedia.releaseYear,
-                      voteCount: selectedMedia.voteCount,
-                      status: selectedMedia.status,
-                      imdbRating: imdbScore,
-                      rottenTomatoes: rtScore,
-                      userScore: isTv
-                        ? seriesRatingData.average !== null
-                          ? seriesRatingData.average
-                          : communityUserScore
-                        : savedMovieRating > 0
-                        ? savedMovieRating
-                        : communityUserScore,
-                    }}
-                    size="sm"
-                  />
-                  {isTv && !mediaUnreleased && seriesRatingData.average === null && (
-                    <p className="text-[11px] text-[#9BA1A6] font-sans mt-1">
-                      Rate individual episodes below to generate your series average ★ score.
-                    </p>
-                  )}
+                  {(() => {
+                    const effectivePulseScore = isTv
+                      ? seriesRatingData.average !== null
+                        ? seriesRatingData.average
+                        : communityUserScore
+                      : savedMovieRating > 0
+                      ? savedMovieRating
+                      : communityUserScore;
+
+                    return (
+                      <>
+                        <RatingStrip
+                          media={{
+                            releaseDate: selectedMedia.releaseDate,
+                            releaseYear: selectedMedia.releaseYear,
+                            voteCount: selectedMedia.voteCount,
+                            status: selectedMedia.status,
+                            imdbRating: imdbScore,
+                            rottenTomatoes: rtScore,
+                            userScore: effectivePulseScore,
+                          }}
+                          size="sm"
+                        />
+                        {!mediaUnreleased && effectivePulseScore === undefined && (
+                          <p className="text-[11px] text-[#9BA1A6] font-sans mt-1">
+                            {isTv
+                              ? 'No Pulse ratings yet — rate episodes below to generate a Pulse ★ score.'
+                              : 'No Pulse ratings yet — tap stars below to be the first.'}
+                          </p>
+                        )}
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             </div>
@@ -1418,7 +1508,11 @@ export const MediaDetailModal: React.FC = () => {
                     return (
                       <div
                         key={rev.id}
-                        className="p-4 sm:p-5 bg-white/[0.03] backdrop-blur-md border border-white/[0.08] rounded-2xl space-y-3 transition-colors hover:border-white/[0.14]"
+                        className={`p-4 sm:p-5 backdrop-blur-md border rounded-2xl space-y-3 transition-colors ${
+                          rev.isPro
+                            ? 'bg-[#F5C518]/[0.04] border-[#F5C518]/35 hover:border-[#F5C518]/60'
+                            : 'bg-white/[0.03] border-white/[0.08] hover:border-white/[0.14]'
+                        }`}
                       >
                         <div className="flex items-center justify-between gap-3">
                           <div className="flex items-center gap-3 min-w-0">
@@ -1426,13 +1520,21 @@ export const MediaDetailModal: React.FC = () => {
                               src={rev.authorAvatar}
                               alt={rev.authorName}
                               referrerPolicy="no-referrer"
-                              className="w-9 h-9 rounded-full object-cover border border-white/[0.15] shrink-0"
+                              className={`w-9 h-9 rounded-full object-cover border shrink-0 ${
+                                rev.isPro ? 'border-[#F5C518]' : 'border-white/[0.15]'
+                              }`}
                             />
                             <div className="min-w-0">
                               <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
                                 <span className="text-xs sm:text-sm font-bold text-white truncate">
                                   {rev.authorName}
                                 </span>
+                                {rev.isPro && (
+                                  <span className="px-1.5 py-0.5 rounded bg-gradient-to-r from-[#F5C518] to-amber-300 text-black text-[9px] font-black uppercase tracking-wider inline-flex items-center gap-0.5">
+                                    <Crown className="w-2.5 h-2.5" />
+                                    <span>PULSE+</span>
+                                  </span>
+                                )}
                                 <span className="text-[11px] font-mono text-[#9BA1A6] truncate">
                                   {handleText}
                                 </span>
@@ -1649,16 +1751,19 @@ export const MediaDetailModal: React.FC = () => {
                   return (
                     <div
                       key={ep.id}
-                      className={`group flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 p-3 sm:p-3.5 border rounded-xl transition-all duration-200 ${
+                      onClick={() =>
+                        setSelectedEpisodeModal({ episode: ep, seasonNumber: ep.season })
+                      }
+                      className={`group cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 p-3 sm:p-3.5 border rounded-xl transition-all duration-200 ${
                         isEpWatched
-                          ? 'bg-[#F5C518]/[0.06] border-[#F5C518]/35'
-                          : 'bg-black hover:bg-black/80 border-white/[0.08] hover:border-white/[0.2]'
+                          ? 'bg-[var(--accent)]/[0.06] border-[var(--accent)]/35'
+                          : 'bg-[var(--bg-card)] hover:bg-black/80 border-[var(--border-color)] hover:border-[var(--accent)]/50'
                       }`}
                     >
                       <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
                         <div
                           className={`relative w-32 sm:w-44 aspect-video bg-black border rounded-lg overflow-hidden shrink-0 ${
-                            isEpWatched ? 'border-[#F5C518]/50' : 'border-white/[0.12]'
+                            isEpWatched ? 'border-[var(--accent)]/50' : 'border-[var(--border-color)]'
                           }`}
                         >
                           {showThumb ? (
@@ -1680,13 +1785,13 @@ export const MediaDetailModal: React.FC = () => {
                             </div>
                           )}
 
-                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-black/85 backdrop-blur-sm border border-white/15 rounded text-[10px] font-mono font-black text-[#F5C518] tracking-wider">
+                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-black/85 backdrop-blur-sm border border-white/15 rounded text-[10px] font-mono font-black text-[var(--accent)] tracking-wider">
                             {epCode}
                           </span>
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <h4 className="text-sm font-bold text-white truncate group-hover:text-[#F5C518] transition-colors">
+                          <h4 className="text-sm font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
                             {ep.title}
                           </h4>
 
@@ -1700,7 +1805,7 @@ export const MediaDetailModal: React.FC = () => {
                             {typeof ep.voteAverage === 'number' && ep.voteAverage > 0 && (
                               <>
                                 {metaParts.length > 0 && <span className="text-white/25">•</span>}
-                                <span className="text-[#F5C518] font-bold">
+                                <span className="text-[var(--accent)] font-bold">
                                   ★ {ep.voteAverage.toFixed(1)}
                                 </span>
                               </>
@@ -1727,18 +1832,24 @@ export const MediaDetailModal: React.FC = () => {
                         <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
                           <button
                             type="button"
-                            onClick={openEpisodeSheet}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openEpisodeSheet();
+                            }}
                             title={`Log & Rate ${epCode}`}
                             className="h-11 px-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.1] hover:border-white/[0.25] text-[#9BA1A6] hover:text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
                           >
-                            <MessageSquarePlus className="w-3.5 h-3.5 text-[#F5C518]" />
+                            <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)]" />
                             <span>{isEpWatched ? 'Edit Rating' : 'Log & Rate'}</span>
                           </button>
 
                           {/* Circular Checkmark: Clicking watched yellow ✓ immediately unlogs; unwatched opens 2-step Log sheet */}
                           <button
                             type="button"
-                            onClick={handleCheckmarkClick}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleCheckmarkClick();
+                            }}
                             aria-label={isEpWatched ? `Unlog ${epCode}` : `Log ${epCode} watched`}
                             title={
                               isEpWatched
@@ -1747,8 +1858,8 @@ export const MediaDetailModal: React.FC = () => {
                             }
                             className={`w-11 h-11 rounded-full flex items-center justify-center border transition-all duration-200 active:scale-90 ${
                               isEpWatched
-                                ? 'bg-[#F5C518] hover:bg-amber-300 border-[#F5C518] text-black shadow-md shadow-amber-500/20'
-                                : 'bg-white/[0.04] hover:bg-[#F5C518]/15 border-white/[0.2] hover:border-[#F5C518] text-[#9BA1A6] hover:text-[#F5C518]'
+                                ? 'bg-[var(--accent)] hover:brightness-110 border-[var(--accent)] text-black shadow-md shadow-amber-500/20'
+                                : 'bg-white/[0.04] hover:bg-[var(--accent)]/15 border-white/[0.2] hover:border-[var(--accent)] text-[#9BA1A6] hover:text-[var(--accent)]'
                             }`}
                           >
                             <Check
@@ -1767,46 +1878,63 @@ export const MediaDetailModal: React.FC = () => {
           </div>
         )}
 
-        {/* Recommended Next Titles */}
-        {recommendations.length > 0 && (
-          <div className="px-5 sm:px-7 py-5 border-t border-white/[0.08]">
+        {/* Live Per-Title Recommended Next Titles */}
+        {(loadingRecs || recommendations.length > 0) && (
+          <div className="px-5 sm:px-7 py-5 border-t border-[var(--border-color)]">
             <h3 className="text-sm font-black text-white mb-3 uppercase tracking-wider">
               Recommended Next
             </h3>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {recommendations.map((rec) => (
-                <div
-                  key={rec.id}
-                  onClick={() => fetchAndOpenMediaById(rec.id, rec.mediaType)}
-                  className="group cursor-pointer bg-black/60 border border-white/[0.08] hover:border-[#F5C518] rounded-xl overflow-hidden transition-all"
-                >
-                  <div className="aspect-[2/3] overflow-hidden bg-neutral-900">
-                    <img
-                      src={resolvePosterUrl(rec.id, rec.posterUrl, rec)}
-                      alt={rec.title}
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                    />
-                  </div>
-                  <div className="p-2.5">
-                    <h5 className="text-xs font-semibold text-white truncate group-hover:text-[#F5C518]">
-                      {rec.title}
-                    </h5>
-                    <div className="flex items-center justify-between text-[11px] text-[#9BA1A6] mt-1 font-mono">
-                      <span>{rec.releaseYear}</span>
-                      {!isUnreleased(rec) && (rec.imdbRating || rec.rating) > 0 && (
-                        <span className="text-[#F5C518] font-bold">
-                          ★ {(rec.imdbRating || rec.rating).toFixed(1)}
-                        </span>
-                      )}
+            {loadingRecs && recommendations.length === 0 ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {[1, 2, 3, 4].map((n) => (
+                  <div
+                    key={`rec_skel_${n}`}
+                    className="bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl overflow-hidden animate-pulse"
+                  >
+                    <div className="aspect-[2/3] bg-white/[0.05]" />
+                    <div className="p-2.5 space-y-1.5">
+                      <div className="h-3 w-4/5 bg-white/[0.08] rounded" />
+                      <div className="h-2.5 w-2/5 bg-white/[0.05] rounded" />
                     </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {recommendations.map((rec) => (
+                  <div
+                    key={rec.id}
+                    onClick={() => fetchAndOpenMediaById(rec.id, rec.mediaType)}
+                    className="group cursor-pointer bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--accent)] rounded-xl overflow-hidden transition-all"
+                  >
+                    <div className="aspect-[2/3] overflow-hidden bg-neutral-900">
+                      <img
+                        src={resolvePosterUrl(rec.id, rec.posterUrl, rec)}
+                        alt={rec.title}
+                        referrerPolicy="no-referrer"
+                        className="w-full h-full object-cover group-hover:scale-105 transition-transform"
+                      />
+                    </div>
+                    <div className="p-2.5">
+                      <h5 className="text-xs font-semibold text-white truncate group-hover:text-[var(--accent)]">
+                        {rec.title}
+                      </h5>
+                      <div className="flex items-center justify-between text-[11px] text-[#9BA1A6] mt-1 font-mono">
+                        <span>{rec.releaseYear}</span>
+                        {!isUnreleased(rec) && (rec.imdbRating || rec.rating) > 0 && (
+                          <span className="text-[var(--accent)] font-bold tabular-nums">
+                            ★ {(rec.imdbRating || rec.rating).toFixed(1)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
-      </div>
+      </motion.div>
 
       {/* Alternate TMDB Poster Picker Modal */}
       <PosterPickerModal
@@ -1814,6 +1942,19 @@ export const MediaDetailModal: React.FC = () => {
         isOpen={isPosterPickerOpen}
         onClose={() => setIsPosterPickerOpen(false)}
       />
+
+      {/* Individual Episode Detail Modal */}
+      {selectedEpisodeModal && (
+        <EpisodeDetailModal
+          media={selectedMedia}
+          episode={selectedEpisodeModal.episode}
+          seasonNumber={selectedEpisodeModal.seasonNumber}
+          onClose={() => setSelectedEpisodeModal(null)}
+          onSelectEpisode={(ep, sNum) =>
+            setSelectedEpisodeModal({ episode: ep, seasonNumber: sNum })
+          }
+        />
+      )}
     </div>
   );
 };

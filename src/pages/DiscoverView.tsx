@@ -381,7 +381,7 @@ export const DiscoverView: React.FC = () => {
                       openContinueWatchingItem(item);
                     }
                   }}
-                  className="group relative w-[272px] sm:w-[300px] shrink-0 bg-[#0a0a0c] hover:bg-black border border-white/[0.1] hover:border-[#F5C518]/70 rounded-xl overflow-hidden cursor-pointer transition-all"
+                  className="group relative w-[272px] sm:w-[300px] shrink-0 bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-color)] hover:border-[var(--accent)] rounded-xl overflow-hidden cursor-pointer transition-all"
                 >
                   <div className="relative aspect-video w-full bg-neutral-950 overflow-hidden">
                     <img
@@ -409,7 +409,7 @@ export const DiscoverView: React.FC = () => {
                       </span>
 
                       <div className="flex items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded bg-[#F5C518] text-black text-[10px] font-black uppercase tracking-wider">
+                        <span className="px-2 py-0.5 rounded bg-[var(--accent)] text-black text-[10px] font-black uppercase tracking-wider">
                           {isUpNext ? 'Up Next' : `${item.remainingMinutes}m left`}
                         </span>
                         <button
@@ -426,10 +426,10 @@ export const DiscoverView: React.FC = () => {
                       </div>
                     </div>
 
-                    {/* Gold progress track anchored at bottom of thumbnail */}
+                    {/* Progress track anchored at bottom of thumbnail */}
                     <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15">
                       <div
-                        className="h-full bg-[#F5C518] transition-all duration-300"
+                        className="h-full bg-[var(--accent)] transition-all duration-300"
                         style={{ width: `${barWidth}%` }}
                       />
                     </div>
@@ -437,7 +437,7 @@ export const DiscoverView: React.FC = () => {
 
                   <div className="p-3 flex items-center justify-between gap-2.5">
                     <div className="min-w-0 flex-1">
-                      <h3 className="text-xs sm:text-sm font-bold text-white truncate group-hover:text-[#F5C518] transition-colors">
+                      <h3 className="text-xs sm:text-sm font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
                         {item.title}
                       </h3>
                       <p className="text-[11px] text-[#9BA1A6] truncate mt-0.5">
@@ -454,9 +454,9 @@ export const DiscoverView: React.FC = () => {
                         void markContinueWatchingWatched(item);
                       }}
                       title="Mark as Watched"
-                      className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-[#F5C518] hover:text-black border border-white/[0.12] text-white text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0 transition-colors"
+                      className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-[var(--accent)] hover:text-black border border-[var(--border-color)] text-white text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0 transition-colors"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[#F5C518] group-hover:text-current" />
+                      <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)] group-hover:text-current" />
                       <span>Watched</span>
                     </button>
                   </div>
@@ -471,7 +471,7 @@ export const DiscoverView: React.FC = () => {
       {/* FULL-BLEED PERSONALIZED HERO SPOTLIGHT */}
       {/* ============================================================== */}
       {spotlight && (
-        <section className="relative w-full overflow-hidden bg-[#0a0a0c] border border-white/[0.08] rounded-2xl">
+        <section className="relative w-full overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl">
           <div className="relative min-h-[360px] sm:min-h-0 sm:aspect-[21/9] w-full overflow-hidden flex flex-col justify-end">
             <img
               src={spotlight.backdropUrl || spotlight.posterUrl}
@@ -558,7 +558,7 @@ export const DiscoverView: React.FC = () => {
               >
                 <button
                   onClick={() => openMediaDetail(spotlight)}
-                  className="h-11 px-3 sm:px-7 rounded-full sm:rounded-xl bg-[#FACC15] hover:bg-amber-400 text-black font-black text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95 shadow-lg shadow-amber-500/15 whitespace-nowrap min-w-0"
+                  className="h-11 px-3 sm:px-7 rounded-full sm:rounded-xl bg-[var(--accent)] hover:brightness-110 text-black font-black text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95 shadow-lg whitespace-nowrap min-w-0"
                 >
                   <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
                   <span>Details</span>
@@ -568,7 +568,7 @@ export const DiscoverView: React.FC = () => {
                   onClick={() => toggleWatchlist(spotlight.id)}
                   className={`h-11 px-2.5 sm:px-5 rounded-full sm:rounded-xl border backdrop-blur-md text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-95 min-w-0 ${
                     spotlightInWatchlist
-                      ? 'bg-[#F5C518]/20 border-[#F5C518] text-[#F5C518]'
+                      ? 'bg-[var(--accent)]/20 border-[var(--accent)] text-[var(--accent)]'
                       : 'bg-black/75 hover:bg-white/[0.1] border-white/[0.18] text-white'
                   }`}
                 >
@@ -595,7 +595,7 @@ export const DiscoverView: React.FC = () => {
                     onClick={() => openLogModal(spotlight)}
                     className="h-11 px-3.5 sm:px-5 rounded-full sm:rounded-xl bg-black/75 hover:bg-white/[0.1] text-white font-semibold text-xs sm:text-sm border border-white/[0.18] backdrop-blur-md flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap active:scale-95 shrink-0"
                   >
-                    <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] text-[#F5C518] shrink-0" />
+                    <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] text-[var(--accent)] shrink-0" />
                     <span>Log</span>
                   </button>
                 )}
@@ -650,7 +650,7 @@ export const DiscoverView: React.FC = () => {
         </div>
 
         {!firebaseUser ? (
-          <div className="p-5 bg-[#0a0a0c] border border-white/[0.08] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="p-5 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <p className="text-sm font-bold text-white">See what friends are watching right now</p>
               <p className="text-xs text-[#9BA1A6] mt-0.5">
@@ -660,13 +660,13 @@ export const DiscoverView: React.FC = () => {
             <button
               type="button"
               onClick={() => setAuthModalOpen(true)}
-              className="px-4 py-2 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider shrink-0 transition-transform active:scale-95"
+              className="px-4 py-2 rounded-full bg-[var(--accent)] hover:brightness-110 text-black text-xs font-black uppercase tracking-wider shrink-0 transition-transform active:scale-95"
             >
               Sign In
             </button>
           </div>
         ) : friendActivities.length === 0 ? (
-          <div className="p-5 bg-[#0a0a0c] border border-white/[0.08] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="p-5 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <p className="text-sm font-bold text-white">
                 {acceptedFriends.length === 0
@@ -674,13 +674,13 @@ export const DiscoverView: React.FC = () => {
                   : 'Waiting on your friends’ next watch log'}
               </p>
               <p className="text-xs text-[#9BA1A6] mt-0.5">
-                Search CinePulse members by @username to see their ratings and reviews here.
+                Search Pulse members by @username to see their ratings and reviews here.
               </p>
             </div>
             <button
               type="button"
               onClick={() => setCurrentView('search')}
-              className="px-4 py-2 rounded-full bg-white/[0.08] hover:bg-[#F5C518] hover:text-black border border-white/[0.14] text-white text-xs font-bold uppercase tracking-wider shrink-0 transition-colors"
+              className="px-4 py-2 rounded-full bg-white/[0.08] hover:bg-[var(--accent)] hover:text-black border border-white/[0.14] text-white text-xs font-bold uppercase tracking-wider shrink-0 transition-colors"
             >
               Search Members
             </button>
@@ -700,7 +700,7 @@ export const DiscoverView: React.FC = () => {
                     releaseYear: act.releaseYear,
                   })
                 }
-                className="group w-72 shrink-0 text-left p-3.5 bg-[#0a0a0c] hover:bg-black border border-white/[0.08] hover:border-[#F5C518]/60 rounded-xl flex items-start gap-3 transition-all"
+                className="group w-72 shrink-0 text-left p-3.5 bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-color)] hover:border-[var(--accent)] rounded-xl flex items-start gap-3 transition-all"
               >
                 <img
                   src={resolvePosterUrl(act.mediaId, act.posterUrl)}
@@ -801,7 +801,7 @@ export const DiscoverView: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-1 bg-[#0a0a0c] border border-white/[0.08] p-1 w-full sm:w-auto overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-1 bg-[var(--bg-card)] border border-[var(--border-color)] p-1 w-full sm:w-auto overflow-x-auto no-scrollbar">
             {(
               [
                 { key: 'all', label: 'All' },
@@ -819,7 +819,7 @@ export const DiscoverView: React.FC = () => {
                 onClick={() => setFilterType(tab.key)}
                 className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
                   filterType === tab.key
-                    ? 'bg-[#F5C518] text-black font-black'
+                    ? 'bg-[var(--accent)] text-black font-black'
                     : 'text-[#9BA1A6] hover:text-white'
                 }`}
               >
@@ -842,7 +842,7 @@ export const DiscoverView: React.FC = () => {
               className={`px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                 streamingFilter === 'all'
                   ? 'bg-white text-black font-bold'
-                  : 'text-[#9BA1A6] hover:text-white bg-[#0a0a0c] border border-white/[0.08]'
+                  : 'text-[#9BA1A6] hover:text-white bg-[var(--bg-card)] border border-[var(--border-color)]'
               }`}
             >
               All Platforms
@@ -853,8 +853,8 @@ export const DiscoverView: React.FC = () => {
                 onClick={() => setStreamingFilter(service)}
                 className={`px-2.5 py-1 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
                   streamingFilter === service
-                    ? 'bg-[#F5C518] text-black font-bold'
-                    : 'text-[#9BA1A6] hover:text-white bg-[#0a0a0c] border border-white/[0.08]'
+                    ? 'bg-[var(--accent)] text-black font-bold'
+                    : 'text-[#9BA1A6] hover:text-white bg-[var(--bg-card)] border border-[var(--border-color)]'
                 }`}
               >
                 {service}
@@ -865,31 +865,31 @@ export const DiscoverView: React.FC = () => {
 
         {filterType === 'party' ? (
           !firebaseUser ? (
-            <div className="p-8 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center space-y-3">
-              <PartyPopper className="w-8 h-8 text-[#F5C518] mx-auto" />
+            <div className="p-8 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl text-center space-y-3">
+              <PartyPopper className="w-8 h-8 text-[var(--accent)] mx-auto" />
               <h3 className="text-base font-bold text-white">Sign in to host an IRL Watch Party</h3>
               <p className="text-xs text-[#9BA1A6] max-w-md mx-auto">
-                Cross-reference watchlists and watched history with your CinePulse friends so nobody has already seen the pick.
+                Cross-reference watchlists and watched history with your Pulse friends so nobody has already seen the pick.
               </p>
               <button
                 type="button"
                 onClick={() => setAuthModalOpen(true)}
-                className="px-5 py-2.5 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider"
+                className="px-5 py-2.5 rounded-full bg-[var(--accent)] hover:brightness-110 text-black text-xs font-black uppercase tracking-wider"
               >
                 Sign In
               </button>
             </div>
           ) : acceptedFriends.length === 0 && selectedPartyFriendUids.length === 0 ? (
-            <div className="p-8 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center space-y-3">
-              <Users className="w-8 h-8 text-[#F5C518] mx-auto" />
+            <div className="p-8 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl text-center space-y-3">
+              <Users className="w-8 h-8 text-[var(--accent)] mx-auto" />
               <h3 className="text-base font-bold text-white">Add friends to start a Watch Party</h3>
               <p className="text-xs text-[#9BA1A6] max-w-md mx-auto">
-                Search CinePulse members by @username to connect, then select who’s in the room tonight.
+                Search Pulse members by @username to connect, then select who’s in the room tonight.
               </p>
               <button
                 type="button"
                 onClick={() => setCurrentView('search')}
-                className="px-5 py-2.5 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider"
+                className="px-5 py-2.5 rounded-full bg-[var(--accent)] hover:brightness-110 text-black text-xs font-black uppercase tracking-wider"
               >
                 Find Friends
               </button>

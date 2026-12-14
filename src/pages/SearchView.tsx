@@ -204,221 +204,221 @@ export const SearchView: React.FC = () => {
     const fs = getFriendshipWithUser(member.uid);
     if (!fs) {
       return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              sendFriendRequest(member);
+            }}
+            className="h-9 px-3.5 rounded-full bg-[var(--accent)] hover:brightness-110 text-black text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+          >
+            <UserPlus className="w-3.5 h-3.5" />
+            <span>Add Friend</span>
+          </button>
+        );
+      }
+
+      if (fs.status === 'accepted') {
+        return (
+          <span className="h-9 px-3 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0">
+            <UserCheck className="w-3.5 h-3.5" />
+            <span>Friends</span>
+          </span>
+        );
+      }
+
+      if (fs.status === 'pending' && firebaseUser && fs.recipientId === firebaseUser.uid) {
+        return (
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              respondToFriendRequest(fs.id, 'accepted');
+            }}
+            className="h-9 px-3.5 rounded-full bg-[var(--accent)] hover:brightness-110 text-black text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+          >
+            <Check className="w-3.5 h-3.5 stroke-[3]" />
+            <span>Accept</span>
+          </button>
+        );
+      }
+
+      if (fs.status === 'pending') {
+        return (
+          <span className="h-9 px-3 rounded-full bg-white/[0.06] border border-[var(--border-color)] text-[#9BA1A6] text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0">
+            <Clock className="w-3.5 h-3.5 text-[var(--accent)]" />
+            <span>Pending</span>
+          </span>
+        );
+      }
+
+      return (
         <button
           type="button"
           onClick={(e) => {
             e.stopPropagation();
             sendFriendRequest(member);
           }}
-          className="h-9 px-3.5 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
+          className="h-9 px-3.5 rounded-full bg-white/[0.08] hover:bg-[var(--accent)] hover:text-black text-white text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all shrink-0"
         >
           <UserPlus className="w-3.5 h-3.5" />
           <span>Add Friend</span>
         </button>
       );
-    }
-
-    if (fs.status === 'accepted') {
-      return (
-        <span className="h-9 px-3 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0">
-          <UserCheck className="w-3.5 h-3.5" />
-          <span>Friends</span>
-        </span>
-      );
-    }
-
-    if (fs.status === 'pending' && firebaseUser && fs.recipientId === firebaseUser.uid) {
-      return (
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            respondToFriendRequest(fs.id, 'accepted');
-          }}
-          className="h-9 px-3.5 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-[11px] font-black uppercase tracking-wider flex items-center gap-1.5 transition-all active:scale-95 shrink-0"
-        >
-          <Check className="w-3.5 h-3.5 stroke-[3]" />
-          <span>Accept</span>
-        </button>
-      );
-    }
-
-    if (fs.status === 'pending') {
-      return (
-        <span className="h-9 px-3 rounded-full bg-white/[0.06] border border-white/[0.15] text-[#9BA1A6] text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1.5 shrink-0">
-          <Clock className="w-3.5 h-3.5 text-[#F5C518]" />
-          <span>Pending</span>
-        </span>
-      );
-    }
+    };
 
     return (
-      <button
-        type="button"
-        onClick={(e) => {
-          e.stopPropagation();
-          sendFriendRequest(member);
-        }}
-        className="h-9 px-3.5 rounded-full bg-white/[0.08] hover:bg-[#F5C518] hover:text-black text-white text-[11px] font-bold uppercase tracking-wider flex items-center gap-1.5 transition-all shrink-0"
-      >
-        <UserPlus className="w-3.5 h-3.5" />
-        <span>Add Friend</span>
-      </button>
-    );
-  };
-
-  return (
-    <div className="-mt-4 space-y-3.5 animate-in fade-in duration-300">
-      {/* Universal Search Header */}
-      <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
-        <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight uppercase">
-          Universal Search
-        </h2>
-        <p className="text-xs text-[#9BA1A6]">
-          Search worldwide movies, TV series, creators, and CinePulse members
-        </p>
-      </div>
-
-      {/* Dynamic Keystroke Search Bar */}
-      <div className="relative">
-        <SearchIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9BA1A6]" />
-        <input
-          type="text"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={
-            activeTab === 'members'
-              ? 'Search CinePulse members by @username or name...'
-              : 'Search movies, shows, actors, or @members...'
-          }
-          className="w-full pl-10 pr-10 py-2.5 bg-[#0a0a0c] border border-white/[0.15] text-white placeholder:text-[#9BA1A6] text-sm focus:outline-none focus:border-[#F5C518] shadow-xl transition-colors"
-          autoFocus
-        />
-        <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
-          {(isSearching || isSearchingMembers) && (
-            <Loader2 className="w-4 h-4 text-[#F5C518] animate-spin" />
-          )}
-          {query && (
-            <button
-              type="button"
-              onClick={() => setQuery('')}
-              className="text-[#9BA1A6] hover:text-white"
-              aria-label="Clear search"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          )}
+      <div className="-mt-4 space-y-3.5 animate-in fade-in duration-300">
+        {/* Universal Search Header */}
+        <div className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1">
+          <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight uppercase">
+            Universal Search
+          </h2>
+          <p className="text-xs text-[#9BA1A6]">
+            Search worldwide movies, TV series, creators, and Pulse members
+          </p>
         </div>
-      </div>
 
-      {/* Filter Tabs */}
-      <div className="flex items-center gap-1 p-1 bg-[#0a0a0c] border border-white/[0.08] w-full sm:w-fit overflow-x-auto no-scrollbar">
-        <button
-          onClick={() => setActiveTab('all')}
-          className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
-            activeTab === 'all'
-              ? 'bg-[#F5C518] text-black font-black'
-              : 'text-[#9BA1A6] hover:text-white'
-          }`}
-        >
-          All {hasQuery && `(${totalMatches})`}
-        </button>
-        <button
-          onClick={() => setActiveTab('movie')}
-          className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
-            activeTab === 'movie'
-              ? 'bg-[#F5C518] text-black font-black'
-              : 'text-[#9BA1A6] hover:text-white'
-          }`}
-        >
-          Movies {hasQuery && `(${searchResults.movies.length})`}
-        </button>
-        <button
-          onClick={() => setActiveTab('tv')}
-          className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
-            activeTab === 'tv'
-              ? 'bg-[#F5C518] text-black font-black'
-              : 'text-[#9BA1A6] hover:text-white'
-          }`}
-        >
-          TV Series {hasQuery && `(${searchResults.series.length})`}
-        </button>
-        <button
-          onClick={() => setActiveTab('actors')}
-          className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
-            activeTab === 'actors'
-              ? 'bg-[#F5C518] text-black font-black'
-              : 'text-[#9BA1A6] hover:text-white'
-          }`}
-        >
-          People {hasQuery && `(${searchResults.actors.length})`}
-        </button>
-        <button
-          onClick={() => setActiveTab('members')}
-          className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
-            activeTab === 'members'
-              ? 'bg-[#F5C518] text-black font-black'
-              : 'text-[#9BA1A6] hover:text-white'
-          }`}
-        >
-          <Users className="w-3.5 h-3.5" />
-          <span>Members {firebaseUser && displayedMembers.length > 0 ? `(${displayedMembers.length})` : ''}</span>
-        </button>
-      </div>
-
-      {/* MEMBERS TAB VIEW */}
-      {activeTab === 'members' ? (
-        !firebaseUser ? (
-          <div className="p-10 bg-[#0a0a0c] border border-white/[0.1] rounded-2xl text-center space-y-3">
-            <Users className="w-8 h-8 text-[#F5C518] mx-auto" />
-            <h3 className="text-base font-bold text-white">Sign in to discover CinePulse members</h3>
-            <p className="text-xs text-[#9BA1A6] max-w-md mx-auto">
-              Search friends by @username or display name, send friend requests, and follow their film &amp; TV activity feed.
-            </p>
-            <button
-              type="button"
-              onClick={() => setAuthModalOpen(true)}
-              className="mt-2 px-5 py-2.5 rounded-full bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider inline-flex items-center gap-2 transition-transform active:scale-95"
-            >
-              <LogIn className="w-4 h-4" />
-              <span>Sign In or Create Account</span>
-            </button>
-          </div>
-        ) : !hasValidMemberQuery ? (
-          <div className="p-12 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center space-y-2">
-            <Users className="w-7 h-7 text-[#F5C518]/75 mx-auto" />
-            <p className="text-sm font-semibold text-white">
-              Search CinePulse Members Privately
-            </p>
-            <p className="text-xs text-[#9BA1A6] max-w-md mx-auto">
-              Type at least 2 characters to search CinePulse members by @username or name.
-            </p>
-          </div>
-        ) : isSearchingMembers && displayedMembers.length === 0 ? (
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            {Array.from({ length: 4 }).map((_, idx) => (
-              <div
-                key={`mem_skel_${idx}`}
-                className="p-4 bg-[#0a0a0c] border border-white/[0.08] rounded-xl flex items-center gap-3 animate-pulse"
+        {/* Dynamic Keystroke Search Bar */}
+        <div className="relative">
+          <SearchIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#9BA1A6]" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder={
+              activeTab === 'members'
+                ? 'Search Pulse members by @username or name...'
+                : 'Search movies, shows, actors, or @members...'
+            }
+            className="w-full pl-10 pr-10 py-2.5 bg-[var(--bg-card)] border border-[var(--border-color)] text-white placeholder:text-[#9BA1A6] text-sm focus:outline-none focus:border-[var(--accent)] shadow-xl transition-colors"
+            autoFocus
+          />
+          <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-2">
+            {(isSearching || isSearchingMembers) && (
+              <Loader2 className="w-4 h-4 text-[var(--accent)] animate-spin" />
+            )}
+            {query && (
+              <button
+                type="button"
+                onClick={() => setQuery('')}
+                className="text-[#9BA1A6] hover:text-white"
+                aria-label="Clear search"
               >
-                <div className="w-12 h-12 rounded-full bg-white/[0.08] shrink-0" />
-                <div className="flex-1 space-y-2">
-                  <div className="h-3.5 w-32 bg-white/[0.08] rounded" />
-                  <div className="h-3 w-24 bg-white/[0.05] rounded" />
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Filter Tabs */}
+        <div className="flex items-center gap-1 p-1 bg-[var(--bg-card)] border border-[var(--border-color)] w-full sm:w-fit overflow-x-auto no-scrollbar transition-colors">
+          <button
+            onClick={() => setActiveTab('all')}
+            className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'all'
+                ? 'bg-[var(--accent)] text-black font-black'
+                : 'text-[#9BA1A6] hover:text-white'
+            }`}
+          >
+            All {hasQuery && `(${totalMatches})`}
+          </button>
+          <button
+            onClick={() => setActiveTab('movie')}
+            className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'movie'
+                ? 'bg-[var(--accent)] text-black font-black'
+                : 'text-[#9BA1A6] hover:text-white'
+            }`}
+          >
+            Movies {hasQuery && `(${searchResults.movies.length})`}
+          </button>
+          <button
+            onClick={() => setActiveTab('tv')}
+            className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'tv'
+                ? 'bg-[var(--accent)] text-black font-black'
+                : 'text-[#9BA1A6] hover:text-white'
+            }`}
+          >
+            TV Series {hasQuery && `(${searchResults.series.length})`}
+          </button>
+          <button
+            onClick={() => setActiveTab('actors')}
+            className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
+              activeTab === 'actors'
+                ? 'bg-[var(--accent)] text-black font-black'
+                : 'text-[#9BA1A6] hover:text-white'
+            }`}
+          >
+            People {hasQuery && `(${searchResults.actors.length})`}
+          </button>
+          <button
+            onClick={() => setActiveTab('members')}
+            className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              activeTab === 'members'
+                ? 'bg-[var(--accent)] text-black font-black'
+                : 'text-[#9BA1A6] hover:text-white'
+            }`}
+          >
+            <Users className="w-3.5 h-3.5" />
+            <span>Members {firebaseUser && displayedMembers.length > 0 ? `(${displayedMembers.length})` : ''}</span>
+          </button>
+        </div>
+
+        {/* MEMBERS TAB VIEW */}
+        {activeTab === 'members' ? (
+          !firebaseUser ? (
+            <div className="p-10 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl text-center space-y-3">
+              <Users className="w-8 h-8 text-[var(--accent)] mx-auto" />
+              <h3 className="text-base font-bold text-white">Sign in to discover Pulse members</h3>
+              <p className="text-xs text-[#9BA1A6] max-w-md mx-auto">
+                Search friends by @username or display name, send friend requests, and follow their film &amp; TV activity feed.
+              </p>
+              <button
+                type="button"
+                onClick={() => setAuthModalOpen(true)}
+                className="mt-2 px-5 py-2.5 rounded-full bg-[var(--accent)] hover:brightness-110 text-black text-xs font-black uppercase tracking-wider inline-flex items-center gap-2 transition-transform active:scale-95"
+              >
+                <LogIn className="w-4 h-4" />
+                <span>Sign In or Create Account</span>
+              </button>
+            </div>
+          ) : !hasValidMemberQuery ? (
+            <div className="p-12 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl text-center space-y-2">
+              <Users className="w-7 h-7 text-[var(--accent)] mx-auto opacity-80" />
+              <p className="text-sm font-semibold text-white">
+                Search Pulse Members Privately
+              </p>
+              <p className="text-xs text-[#9BA1A6] max-w-md mx-auto">
+                Type at least 2 characters to search Pulse members by @username or name.
+              </p>
+            </div>
+          ) : isSearchingMembers && displayedMembers.length === 0 ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {Array.from({ length: 4 }).map((_, idx) => (
+                <div
+                  key={`mem_skel_${idx}`}
+                  className="p-4 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl flex items-center gap-3 animate-pulse"
+                >
+                  <div className="w-12 h-12 rounded-full bg-white/[0.08] shrink-0" />
+                  <div className="flex-1 space-y-2">
+                    <div className="h-3.5 w-32 bg-white/[0.08] rounded" />
+                    <div className="h-3 w-24 bg-white/[0.05] rounded" />
+                  </div>
                 </div>
-              </div>
-            ))}
-          </div>
-        ) : displayedMembers.length === 0 ? (
-          <div className="p-12 bg-[#0a0a0c] border border-white/[0.08] rounded-2xl text-center space-y-1.5">
-            <Users className="w-7 h-7 text-white/25 mx-auto" />
-            <p className="text-sm font-semibold text-white">
-              No members matching &ldquo;{trimmedQuery}&rdquo;
-            </p>
-            <p className="text-xs text-[#9BA1A6]">
-              Check the exact @username handle or invite your friend to sign up on CinePulse.
-            </p>
-          </div>
+              ))}
+            </div>
+          ) : displayedMembers.length === 0 ? (
+            <div className="p-12 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl text-center space-y-1.5">
+              <Users className="w-7 h-7 text-white/25 mx-auto" />
+              <p className="text-sm font-semibold text-white">
+                No members matching &ldquo;{trimmedQuery}&rdquo;
+              </p>
+              <p className="text-xs text-[#9BA1A6]">
+                Check the exact @username handle or invite your friend to sign up on Pulse.
+              </p>
+            </div>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             {displayedMembers.map((member) => (
@@ -433,7 +433,7 @@ export const SearchView: React.FC = () => {
                     openUserProfile(member.uid, member);
                   }
                 }}
-                className="p-4 bg-[#0a0a0c] border border-white/[0.08] hover:border-[#F5C518]/60 rounded-xl flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                className="p-4 bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--accent)] rounded-xl flex items-center justify-between gap-3 transition-colors cursor-pointer"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <img
@@ -448,10 +448,10 @@ export const SearchView: React.FC = () => {
                     className="w-12 h-12 rounded-full object-cover object-[50%_18%] border border-white/[0.15] shrink-0"
                   />
                   <div className="min-w-0">
-                    <h4 className="text-sm font-bold text-white truncate hover:text-[#F5C518] transition-colors">
+                    <h4 className="text-sm font-bold text-white truncate hover:text-[var(--accent)] transition-colors">
                       {member.displayName}
                     </h4>
-                    <span className="text-xs font-mono text-[#F5C518] block truncate">
+                    <span className="text-xs font-mono text-[var(--accent)] block truncate">
                       {member.handle}
                     </span>
                     {member.bio && (
@@ -471,7 +471,7 @@ export const SearchView: React.FC = () => {
             {Array.from({ length: 10 }).map((_, idx) => (
               <div
                 key={`search_skel_${idx}`}
-                className="bg-[#0a0a0c] border border-white/[0.08] animate-pulse"
+                className="bg-[var(--bg-card)] border border-[var(--border-color)] animate-pulse"
               >
                 <div className="w-full aspect-[2/3] bg-white/[0.05]" />
                 <div className="p-3 space-y-2">
@@ -486,8 +486,8 @@ export const SearchView: React.FC = () => {
             {/* 1. Films Category (Prioritized First) */}
             {(activeTab === 'all' || activeTab === 'movie') && searchResults.movies.length > 0 && (
               <section className="space-y-3">
-                <div className="flex items-center gap-2 border-b border-white/[0.08] pb-2">
-                  <Film className="w-4 h-4 text-[#F5C518]" />
+                <div className="flex items-center gap-2 border-b border-[var(--border-color)] pb-2">
+                  <Film className="w-4 h-4 text-[var(--accent)]" />
                   <h3 className="text-sm font-bold text-white uppercase tracking-wider">
                     Films ({searchResults.movies.length})
                   </h3>
@@ -503,8 +503,8 @@ export const SearchView: React.FC = () => {
             {/* 2. TV Series Category */}
             {(activeTab === 'all' || activeTab === 'tv') && searchResults.series.length > 0 && (
               <section className="space-y-3">
-                <div className="flex items-center gap-2 border-b border-white/[0.08] pb-2">
-                  <Tv className="w-4 h-4 text-[#F5C518]" />
+                <div className="flex items-center gap-2 border-b border-[var(--border-color)] pb-2">
+                  <Tv className="w-4 h-4 text-[var(--accent)]" />
                   <h3 className="text-sm font-bold text-white uppercase tracking-wider">
                     TV Series &amp; Shows ({searchResults.series.length})
                   </h3>
@@ -520,8 +520,8 @@ export const SearchView: React.FC = () => {
             {/* 3. Actors & Directors (Below Movies/TV in All tab; excludes photoless obscure results in All) */}
             {(activeTab === 'all' || activeTab === 'actors') && visibleActors.length > 0 && (
               <section className="space-y-3">
-                <div className="flex items-center gap-2 border-b border-white/[0.08] pb-2">
-                  <User className="w-4 h-4 text-[#F5C518]" />
+                <div className="flex items-center gap-2 border-b border-[var(--border-color)] pb-2">
+                  <User className="w-4 h-4 text-[var(--accent)]" />
                   <h3 className="text-sm font-bold text-white uppercase tracking-wider">
                     Actors &amp; Directors ({visibleActors.length})
                   </h3>
@@ -538,7 +538,7 @@ export const SearchView: React.FC = () => {
                           knownFor: actor.knownFor,
                         })
                       }
-                      className="group flex items-center gap-3 p-3 bg-[#0a0a0c] hover:bg-black border border-white/[0.08] hover:border-[#F5C518] rounded-xl text-left transition-all active:scale-[0.99]"
+                      className="group flex items-center gap-3 p-3 bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-color)] hover:border-[var(--accent)] rounded-xl text-left transition-all active:scale-[0.99]"
                     >
                       <img
                         src={actor.photoUrl}
@@ -550,13 +550,13 @@ export const SearchView: React.FC = () => {
                           const target = e.target as HTMLImageElement;
                           target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(actor.name)}&background=18181b&color=F5C518&size=185&bold=true`;
                         }}
-                        className="w-12 h-12 rounded-full object-cover object-[50%_18%] border border-white/[0.15] shrink-0 group-hover:border-[#F5C518] transition-colors"
+                        className="w-12 h-12 rounded-full object-cover object-[50%_18%] border border-white/[0.15] shrink-0 group-hover:border-[var(--accent)] transition-colors"
                       />
                       <div className="min-w-0">
-                        <span className="text-xs font-bold text-white block truncate group-hover:text-[#F5C518] transition-colors">
+                        <span className="text-xs font-bold text-white block truncate group-hover:text-[var(--accent)] transition-colors">
                           {actor.name}
                         </span>
-                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[#F5C518]/85 block mt-0.5">
+                        <span className="text-[10px] font-semibold uppercase tracking-wider text-[var(--accent)] block mt-0.5 opacity-90">
                           {actor.knownFor === 'Directing' ? 'Director' : actor.knownFor || 'Actor'}
                         </span>
                       </div>
@@ -572,7 +572,7 @@ export const SearchView: React.FC = () => {
                 (activeTab === 'movie' && searchResults.movies.length === 0) ||
                 (activeTab === 'tv' && searchResults.series.length === 0) ||
                 (activeTab === 'actors' && visibleActors.length === 0)) && (
-                <div className="p-16 bg-[#0a0a0c] border border-white/[0.08] text-center">
+                <div className="p-16 bg-[var(--bg-card)] border border-[var(--border-color)] text-center">
                   <p className="text-sm text-white font-semibold">
                     No worldwide records found for &ldquo;{query}&rdquo;
                   </p>

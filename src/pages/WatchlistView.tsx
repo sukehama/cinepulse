@@ -30,12 +30,12 @@ export const WatchlistView: React.FC = () => {
         </div>
 
         {/* Filter */}
-        <div className="flex items-center gap-1 p-1 bg-[#0a0a0c] border border-white/[0.08] w-full sm:w-auto overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 p-1 bg-[var(--bg-card)] border border-[var(--border-color)] w-full sm:w-auto overflow-x-auto no-scrollbar transition-colors">
           <button
             onClick={() => setFilterType('all')}
             className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
               filterType === 'all'
-                ? 'bg-[#F5C518] text-black font-black'
+                ? 'bg-[var(--accent)] text-black font-black'
                 : 'text-[#9BA1A6] hover:text-white'
             }`}
           >
@@ -45,7 +45,7 @@ export const WatchlistView: React.FC = () => {
             onClick={() => setFilterType('movie')}
             className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
               filterType === 'movie'
-                ? 'bg-[#F5C518] text-black font-black'
+                ? 'bg-[var(--accent)] text-black font-black'
                 : 'text-[#9BA1A6] hover:text-white'
             }`}
           >
@@ -55,7 +55,7 @@ export const WatchlistView: React.FC = () => {
             onClick={() => setFilterType('tv')}
             className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
               filterType === 'tv'
-                ? 'bg-[#F5C518] text-black font-black'
+                ? 'bg-[var(--accent)] text-black font-black'
                 : 'text-[#9BA1A6] hover:text-white'
             }`}
           >
@@ -65,7 +65,7 @@ export const WatchlistView: React.FC = () => {
       </div>
 
       {filteredItems.length === 0 ? (
-        <div className="p-16 text-center bg-[#0a0a0c] border border-white/[0.08] flex flex-col items-center justify-center">
+        <div className="p-16 text-center bg-[var(--bg-card)] border border-[var(--border-color)] flex flex-col items-center justify-center transition-colors">
           <Bookmark className="w-10 h-10 text-white/20 mb-3" />
           <h4 className="text-base font-bold text-white mb-1 uppercase tracking-tight">
             Your Watchlist is empty
@@ -75,7 +75,7 @@ export const WatchlistView: React.FC = () => {
           </p>
           <button
             onClick={() => setCurrentView('discover')}
-            className="py-2.5 px-6 bg-[#F5C518] hover:bg-amber-400 text-black text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-transform active:scale-95"
+            className="py-2.5 px-6 bg-[var(--accent)] hover:brightness-110 text-black text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-transform active:scale-95"
           >
             <Compass className="w-4 h-4" />
             <span>Discover Titles to Watch</span>
