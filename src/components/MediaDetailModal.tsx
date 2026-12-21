@@ -7,14 +7,11 @@ import {
   Bookmark,
   Check,
   Heart,
-  ListOrdered,
-  Info,
   CheckCheck,
   Plus,
   Eye,
   EyeOff,
   MessageSquare,
-  MessageSquarePlus,
   ThumbsUp,
   Film,
   Layers,
@@ -22,8 +19,12 @@ import {
   ChevronDown,
   ChevronUp,
   Crown,
+  LayoutList,
+  LayoutGrid,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useFlyingAction } from '../context/FlyingActionContext';
+import { getProviderDirectUrl } from '../lib/watchProviders';
 import { Episode, MediaItem, WatchProvider } from '../types';
 import {
   fetchTmdbRecommendationsClient,
@@ -179,10 +180,12 @@ export const MediaDetailModal: React.FC = () => {
     communityReviews,
     openUserProfile,
   } = useApp();
+  const { triggerFlyTo } = useFlyingAction();
 
   const [isPlayingTrailer, setIsPlayingTrailer] = useState(false);
   const [isPosterPickerOpen, setIsPosterPickerOpen] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'episodes'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'episodes' | 'reviews'>('overview');
+  const [episodeViewMode, setEpisodeViewMode] = useState<'list' | 'compact'>('list');
   const [selectedSeason, setSelectedSeason] = useState<number>(1);
   const [loadingSeason, setLoadingSeason] = useState<boolean>(false);
   const [failedThumbs, setFailedThumbs] = useState<Record<string, boolean>>({});
@@ -444,15 +447,6 @@ export const MediaDetailModal: React.FC = () => {
   }
   const availableSeasons = Array.from(seasonSet).sort((a, b) => a - b);
 
-  const watchedSeasonEpisodesCount = currentSeasonEpisodes.filter((ep) =>
-    isEpisodeWatched(selectedMedia.id, ep.season, ep.episodeNumber)
-  ).length;
-
-  const seasonProgressPct =
-    currentSeasonEpisodes.length > 0
-      ? Math.round((watchedSeasonEpisodesCount / currentSeasonEpisodes.length) * 100)
-      : 0;
-
   // Overall TV series progress counting loaded watched episodes + distinct logged episodes across seasons
   const totalSeriesEpisodes = selectedMedia.episodesCount || episodes.length || 0;
   const sortedEpisodes = [...episodes].sort((a, b) =>
@@ -521,13 +515,7 @@ export const MediaDetailModal: React.FC = () => {
     ? 'Television Series'
     : 'Feature Film';
 
-  // Real IMDb + Rotten Tomatoes scores (zero fabricated fallbacks)
-  const imdbScore =
-    selectedMedia.imdbRating || (selectedMedia.rating > 0 ? selectedMedia.rating : undefined);
-  const rtScore =
-    selectedMedia.rottenTomatoes && selectedMedia.rottenTomatoes > 0
-      ? selectedMedia.rottenTomatoes
-      : undefined;
+  // Pulse community rating only (external IMDb / RT / TMDB scores removed from UI)
   const communityUserScore = getCommunityUserScore(selectedMedia);
 
   const recommendations = liveRecs;
@@ -614,8 +602,11 @@ export const MediaDetailModal: React.FC = () => {
     }
   };
 
-  const handleLogNextEpisode = async () => {
+  const handleLogNextEpisode = async (sourceEl?: HTMLElement | null) => {
     if (!nextEpisode) return;
+    triggerFlyTo('diary', sourceEl || null, {
+      posterUrl: effectivePosterUrl || selectedMedia.posterUrl,
+    });
     await logEpisodeWatched(
       selectedMedia,
       nextEpisode.season,
@@ -656,41 +647,33 @@ export const MediaDetailModal: React.FC = () => {
 
   return (
     <div
-      className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto bg-black/90 backdrop-blur-xl animate-in fade-in duration-200"
+      className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center sm:p-4 overflow-y-auto bg-black/85 backdrop-blur-2xl"
       onClick={closeMediaDetail}
     >
       <motion.div
         key={selectedMedia.id}
-        initial={{ opacity: 0, scale: 0.97, y: 14 }}
+        initial={{ opacity: 0, scale: 0.96, y: 18 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        transition={{ type: 'spring', stiffness: 360, damping: 32 }}
+        transition={{ type: 'spring', stiffness: 390, damping: 32 }}
         onClick={(e) => e.stopPropagation()}
-        className="film-grain relative w-full sm:max-w-4xl max-h-[94vh] sm:max-h-[92vh] overflow-y-auto bg-[var(--bg-canvas)] border-t sm:border border-[var(--border-color)] rounded-t-3xl sm:rounded-2xl shadow-2xl no-scrollbar"
+        className="film-grain relative w-full sm:max-w-4xl max-h-[94vh] sm:max-h-[92vh] overflow-y-auto bg-[var(--bg-canvas)]/98 border-t sm:border border-white/[0.12] rounded-t-3xl sm:rounded-3xl shadow-[0_32px_90px_-20px_rgba(0,0,0,0.9)] no-scrollbar"
       >
-        {/* STICKY TOP BAR: Title · Year + Close Button */}
-        <div className="sticky top-0 z-40 h-14 px-4 sm:px-6 flex items-center justify-between gap-3 bg-[var(--bg-canvas)]/88 backdrop-blur-xl border-b border-[var(--border-color)]">
-          <div className="flex items-center gap-2 min-w-0 text-xs">
-            <span className="font-bold text-white truncate">{selectedMedia.title}</span>
-            <span aria-hidden="true" className="text-white/25">•</span>
-            <span className="font-mono text-[#9BA1A6] shrink-0">{selectedMedia.releaseYear}</span>
-          </div>
+        {/* FLOATING FROSTED CLOSE BUTTON (No separate black top bar) */}
+        <button
+          type="button"
+          onClick={closeMediaDetail}
+          className="fixed sm:absolute top-4 right-4 z-50 w-10 h-10 rounded-full bg-black/50 hover:bg-black/75 backdrop-blur-md border border-white/15 text-white flex items-center justify-center transition-all active:scale-95 shadow-lg"
+          aria-label="Close details"
+        >
+          <X className="w-4 h-4" />
+        </button>
 
-          <button
-            type="button"
-            onClick={closeMediaDetail}
-            className="w-10 h-10 rounded-full bg-white/[0.06] hover:bg-[var(--accent)] hover:text-black text-white flex items-center justify-center border border-[var(--border-color)] transition-colors shrink-0"
-            aria-label="Close details"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
-
-        {/* PULSE HERO HEADER: Crisp Canvas Fade + Poster-Only Diffused Ambient Halo */}
-        <div className="relative z-10 overflow-hidden bg-[var(--bg-canvas)]">
-          {/* Widescreen Backdrop Banner */}
-          <div className="relative h-52 sm:h-72 w-full overflow-hidden bg-[var(--bg-canvas)]">
+        {/* EDGE-TO-EDGE FULL-BLEED HERO & UNIFIED ABOVE-THE-FOLD LOCKUP */}
+        <div className="relative overflow-hidden bg-[var(--bg-canvas)]">
+          {/* Full-Bleed Widescreen Backdrop (100% edge-to-edge) */}
+          <div className="relative w-full min-h-[340px] sm:min-h-[380px] flex flex-col justify-end overflow-hidden">
             {isPlayingTrailer && selectedMedia.trailerYoutubeId ? (
-              <div className="relative z-20 w-full h-full bg-black">
+              <div className="relative z-30 w-full aspect-video max-h-[420px] bg-black">
                 <iframe
                   className="w-full h-full"
                   src={`https://www.youtube-nocookie.com/embed/${selectedMedia.trailerYoutubeId}?autoplay=1&rel=0`}
@@ -701,7 +684,7 @@ export const MediaDetailModal: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setIsPlayingTrailer(false)}
-                  className="absolute top-3 right-3 px-3 py-1.5 rounded-full bg-black/80 hover:bg-[#F5C518] hover:text-black text-white text-xs font-bold border border-white/20 backdrop-blur-md flex items-center gap-1.5 transition-colors"
+                  className="absolute top-4 left-4 px-3.5 py-2 rounded-full bg-black/65 hover:bg-[var(--accent)] hover:text-black text-white text-xs font-semibold border border-white/20 backdrop-blur-md flex items-center gap-1.5 transition-all active:scale-95"
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>Close Trailer</span>
@@ -713,7 +696,7 @@ export const MediaDetailModal: React.FC = () => {
                   src={selectedMedia.backdropUrl || effectivePosterUrl || selectedMedia.posterUrl}
                   alt={selectedMedia.title}
                   referrerPolicy="no-referrer"
-                  className="w-full h-full object-cover object-center opacity-85"
+                  className="absolute inset-0 w-full h-full object-cover object-[center_22%] brightness-[0.82]"
                   onError={(e) => {
                     const target = e.target as HTMLImageElement;
                     if (selectedMedia.imdbId && !target.src.includes('metahub.space')) {
@@ -721,366 +704,354 @@ export const MediaDetailModal: React.FC = () => {
                     }
                   }}
                 />
-                {/* Multi-stop vertical gradient smoothly fading widescreen backdrop into #09090B */}
+                {/* Smooth multi-stop dark vignettes blending cleanly into modal surface */}
                 <div
                   className="absolute inset-0 pointer-events-none"
                   style={{
                     background:
-                      'linear-gradient(to bottom, transparent 0%, rgba(9,9,11,0.65) 65%, #09090B 100%)',
+                      'linear-gradient(to bottom, rgba(9,9,11,0.38) 0%, rgba(9,9,11,0.52) 38%, rgba(9,9,11,0.88) 76%, var(--bg-canvas, #09090b) 100%)',
+                  }}
+                />
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background:
+                      'linear-gradient(to right, rgba(9,9,11,0.82) 0%, rgba(9,9,11,0.45) 45%, transparent 80%)',
                   }}
                 />
 
-                {/* ▶ TRAILER Pill Button in Top-Left */}
-                {selectedMedia.trailerYoutubeId && (
-                  <button
-                    type="button"
-                    onClick={() => setIsPlayingTrailer(true)}
-                    className="absolute top-4 left-4 z-20 h-10 px-4 rounded-full bg-black/75 hover:bg-[#F5C518] hover:text-black text-white text-xs font-black uppercase tracking-wider border border-white/20 backdrop-blur-md flex items-center gap-1.5 shadow-xl transition-all active:scale-95"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current text-[#F5C518]" />
-                    <span>TRAILER</span>
-                  </button>
-                )}
+                {/* Unified Above-the-Fold Hero Lockup — Balanced 2-Column Bottom-Aligned Grid */}
+                <div className="relative z-10 px-5 sm:px-8 pt-20 pb-6 space-y-5">
+                  <div className="grid grid-cols-[auto_minmax(0,1fr)] items-end gap-4 sm:gap-6">
+                    {/* Poster Card (aspect-[2/3], subtle ring/shadow + diffused poster glow) */}
+                    <div className="relative shrink-0">
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute -inset-4 rounded-2xl transition-colors duration-700"
+                        style={{
+                          backgroundColor: `rgb(${ambientRgb.r}, ${ambientRgb.g}, ${ambientRgb.b})`,
+                          filter: 'blur(42px)',
+                          opacity: 0.34,
+                        }}
+                      />
+                      <div className="group relative w-24 sm:w-36 aspect-[2/3] rounded-2xl overflow-hidden ring-1 ring-white/20 bg-neutral-950 shadow-2xl shadow-black/70">
+                        <img
+                          src={effectivePosterUrl || selectedMedia.posterUrl}
+                          alt={selectedMedia.title}
+                          referrerPolicy="no-referrer"
+                          className="w-full h-full object-cover"
+                          onError={(e) => {
+                            const target = e.target as HTMLImageElement;
+                            if (selectedMedia.imdbId && !target.src.includes('metahub.space')) {
+                              target.src = `https://images.metahub.space/poster/medium/${selectedMedia.imdbId}/img`;
+                            }
+                          }}
+                        />
+
+                        {/* Poster Swap Button */}
+                        <button
+                          type="button"
+                          onClick={() => setIsPosterPickerOpen(true)}
+                          title="Change Poster"
+                          aria-label="Change Poster"
+                          className="absolute top-2 left-2 z-20 w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-black/60 hover:bg-[var(--accent)] text-white hover:text-black border border-white/20 backdrop-blur-md flex items-center justify-center shadow-lg transition-all active:scale-90 opacity-85 sm:opacity-0 sm:group-hover:opacity-100"
+                        >
+                          <Layers className="w-3.5 h-3.5" />
+                        </button>
+
+                        {watched && (
+                          <div className="absolute bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-[var(--accent)] text-black text-[9px] font-black uppercase tracking-wider flex items-center gap-1 shadow-xl whitespace-nowrap">
+                            <Check className="w-2.5 h-2.5 stroke-[3]" />
+                            <span>Watched</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Title, Creator, Metadata Pills & Ratings */}
+                    <div className="flex-1 min-w-0 space-y-2 pb-0.5">
+                      {selectedMedia.logoUrl && logoStatus !== 'error' && (
+                        <img
+                          src={selectedMedia.logoUrl}
+                          alt={selectedMedia.title}
+                          onLoad={() => setLogoStatus('loaded')}
+                          onError={() => setLogoStatus('error')}
+                          className={`max-h-12 sm:max-h-16 max-w-[200px] sm:max-w-[340px] object-contain object-left drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)] ${
+                            logoStatus === 'loaded' ? 'block' : 'hidden'
+                          }`}
+                        />
+                      )}
+
+                      {logoStatus !== 'loaded' && (
+                        <h1 className="text-2xl sm:text-4xl font-black text-white tracking-tight text-balance leading-[1.08] drop-shadow-md">
+                          {selectedMedia.title}
+                        </h1>
+                      )}
+
+                      {hasValidCreator ? (
+                        <p className="text-xs sm:text-sm font-medium text-white/85 truncate">
+                          <span>{isTv ? 'Created by ' : 'Directed by '}</span>
+                          <button
+                            type="button"
+                            onClick={() => openActorProfile(rawCreator.split(',')[0].trim())}
+                            className="font-semibold text-white hover:text-[var(--accent)] underline decoration-white/25 hover:decoration-[var(--accent)] underline-offset-2 transition-colors"
+                          >
+                            {rawCreator}
+                          </button>
+                        </p>
+                      ) : (
+                        <p className="text-xs sm:text-sm font-medium text-white/75">
+                          {creatorLabel}
+                        </p>
+                      )}
+
+                      {/* Compact Frosted Metadata Pills (2017 • 50m • 5 Seasons) */}
+                      <div className="flex flex-wrap items-center gap-1.5 text-[11px] sm:text-xs font-medium text-white/90">
+                        <span className="px-2.5 py-0.5 rounded-full bg-white/[0.08] border border-white/[0.12] backdrop-blur-md tabular-nums">
+                          {selectedMedia.releaseYear}
+                        </span>
+                        {selectedMedia.runtimeMinutes > 0 && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-white/[0.08] border border-white/[0.12] backdrop-blur-md font-mono tabular-nums">
+                            {selectedMedia.runtimeMinutes}m
+                          </span>
+                        )}
+                        {selectedMedia.seasonsCount && (
+                          <span className="px-2.5 py-0.5 rounded-full bg-[var(--accent)]/15 border border-[var(--accent)]/35 backdrop-blur-md text-[var(--accent)] font-semibold tabular-nums">
+                            {selectedMedia.seasonsCount}{' '}
+                            {selectedMedia.seasonsCount === 1 ? 'Season' : 'Seasons'}
+                          </span>
+                        )}
+                        {selectedMedia.genres.slice(0, 2).map((g) => (
+                          <span
+                            key={g}
+                            className="hidden sm:inline-flex px-2.5 py-0.5 rounded-full bg-black/40 border border-white/[0.1] backdrop-blur-md text-white/80"
+                          >
+                            {g}
+                          </span>
+                        ))}
+                      </div>
+
+                      {/* Vector Score Badges Row */}
+                      <div className="pt-0.5">
+                        {(() => {
+                          const effectivePulseScore = isTv
+                            ? seriesRatingData.average !== null
+                              ? seriesRatingData.average
+                              : communityUserScore
+                            : savedMovieRating > 0
+                            ? savedMovieRating
+                            : communityUserScore;
+
+                          return (
+                            <>
+                              <RatingStrip
+                                media={{
+                                  releaseDate: selectedMedia.releaseDate,
+                                  releaseYear: selectedMedia.releaseYear,
+                                  voteCount: selectedMedia.voteCount,
+                                  status: selectedMedia.status,
+                                  userScore: effectivePulseScore,
+                                }}
+                                size="sm"
+                                showEmptyLabel={!mediaUnreleased}
+                              />
+                              {!mediaUnreleased && effectivePulseScore === undefined && (
+                                <p className="text-[11px] font-medium text-[#9BA1A6] mt-1">
+                                  {isTv
+                                    ? 'Rate episodes to build a Pulse score.'
+                                    : 'Tap stars below to add the first rating.'}
+                                </p>
+                              )}
+                            </>
+                          );
+                        })()}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Unified Action Bar (+ Log, Watchlist, ♡, ▶ Trailer) */}
+                  <div className="space-y-2.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!mediaUnreleased && (
+                        <button
+                          type="button"
+                          onClick={handleLogButtonClick}
+                          className="h-10 sm:h-11 px-5 sm:px-6 rounded-full bg-[var(--accent)] hover:brightness-110 text-black font-black text-xs tracking-wide flex items-center justify-center gap-1.5 shadow-[0_8px_24px_-6px_var(--accent-glow)] transition-all active:scale-[0.97] whitespace-nowrap"
+                        >
+                          <Plus className="w-4 h-4 stroke-[3] shrink-0" />
+                          <span>{isTv ? 'Log Episode' : watched ? 'Log Again' : 'Log'}</span>
+                        </button>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          if (!inWatchlist) {
+                            triggerFlyTo('watchlist', e.currentTarget, {
+                              posterUrl: effectivePosterUrl || selectedMedia.posterUrl,
+                            });
+                          }
+                          toggleWatchlist(selectedMedia.id);
+                        }}
+                        className={`h-10 sm:h-11 px-4 sm:px-5 rounded-full border backdrop-blur-md text-xs font-semibold tracking-wide flex items-center justify-center gap-1.5 transition-all active:scale-[0.97] whitespace-nowrap ${
+                          inWatchlist
+                            ? 'bg-[var(--accent)]/15 border-[var(--accent)] text-[var(--accent)]'
+                            : mediaUnreleased
+                            ? 'bg-[var(--accent)] hover:brightness-110 border-[var(--accent)] text-black font-black'
+                            : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/[0.16] text-white'
+                        }`}
+                      >
+                        <Bookmark className={`w-3.5 h-3.5 shrink-0 ${inWatchlist ? 'fill-current' : ''}`} />
+                        <span>
+                          {mediaUnreleased
+                            ? inWatchlist
+                              ? 'Notify On Release ✓'
+                              : 'Notify Me'
+                            : inWatchlist
+                            ? 'Watchlisted'
+                            : 'Watchlist'}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={handleHeartClick}
+                        title="Toggle Top 4 Favorite"
+                        aria-label="Toggle Top 4 Favorite"
+                        className={`w-10 h-10 sm:w-11 sm:h-11 shrink-0 rounded-full border backdrop-blur-md flex items-center justify-center transition-all duration-200 active:scale-90 ${
+                          heartAnimating ? 'scale-125' : 'scale-100'
+                        } ${
+                          isFavorite
+                            ? 'bg-rose-600 text-white border-rose-500 shadow-lg shadow-rose-500/25'
+                            : 'bg-white/[0.08] hover:bg-white/[0.14] text-white/85 hover:text-white border-white/[0.16]'
+                        }`}
+                      >
+                        <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
+                      </button>
+
+                      {selectedMedia.trailerYoutubeId && (
+                        <button
+                          type="button"
+                          onClick={() => setIsPlayingTrailer(true)}
+                          className="h-10 sm:h-11 px-4 rounded-full bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.16] backdrop-blur-md text-white text-xs font-semibold flex items-center gap-1.5 transition-all active:scale-[0.97] whitespace-nowrap"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current text-[var(--accent)]" />
+                          <span>Trailer</span>
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Interactive Half-Star Bar (Movies Only & Released Only) */}
+                    {!isTv && !mediaUnreleased && (
+                      <div className="inline-flex items-center gap-2.5 h-10 px-3.5 rounded-full bg-black/55 backdrop-blur-md border border-white/[0.12]">
+                        <div
+                          ref={starTrackRef}
+                          onPointerDown={handleInlinePointerDown}
+                          onPointerMove={handleInlinePointerMove}
+                          onPointerUp={handleInlinePointerUp}
+                          onPointerCancel={() => {
+                            setIsDraggingInlineStars(false);
+                            setInlineHoverRating(null);
+                          }}
+                          onMouseLeave={() => {
+                            if (!isDraggingInlineStars) setInlineHoverRating(null);
+                          }}
+                          role="slider"
+                          aria-label="Instant half-star movie rating"
+                          aria-valuemin={0}
+                          aria-valuemax={5}
+                          aria-valuenow={savedMovieRating}
+                          className="touch-none select-none cursor-pointer flex items-center gap-0.5"
+                        >
+                          {[1, 2, 3, 4, 5].map((starIndex) => {
+                            const halfVal = starIndex - 0.5;
+                            const isFull = displayMovieRating >= starIndex;
+                            const isHalf = !isFull && displayMovieRating >= halfVal;
+                            const isPopped = poppedMovieStar === starIndex;
+
+                            return (
+                              <div
+                                key={starIndex}
+                                className={`relative w-7 h-8 flex items-center justify-center pointer-events-none transition-transform duration-200 ease-out ${
+                                  isPopped
+                                    ? 'star-pop-active'
+                                    : isFull || isHalf
+                                    ? 'scale-110'
+                                    : 'scale-100'
+                                }`}
+                              >
+                                <Star className="w-5 h-5 text-white/20" />
+                                {(isFull || isHalf) && (
+                                  <div
+                                    className="absolute inset-0 flex items-center justify-center"
+                                    style={isHalf ? { clipPath: 'inset(0 50% 0 0)' } : undefined}
+                                  >
+                                    <Star className="w-5 h-5 text-[var(--accent)] fill-[var(--accent)] drop-shadow-[0_0_10px_var(--accent-glow)]" />
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+
+                        <span className="text-xs font-semibold tabular-nums min-w-[2.8rem] text-[var(--accent)]">
+                          {displayMovieRating > 0 ? `${displayMovieRating.toFixed(1)} ★` : 'Rate'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </>
             )}
           </div>
 
-          {/* Left Poster Thumbnail (with diffused ambient halo strictly behind poster) + Right Metadata */}
-          <div className="relative z-10 px-4 sm:px-7 -mt-14 sm:-mt-20 pb-6 border-b border-white/[0.08] space-y-4">
-            <div className="flex flex-row items-start gap-4 sm:gap-6">
-              {/* Poster Wrapper with Diffused Poster-Only Ambient Halo */}
-              <div className="relative shrink-0">
-                <div
-                  aria-hidden="true"
-                  className="pointer-events-none absolute -inset-4 rounded-2xl transition-colors duration-700"
-                  style={{
-                    backgroundColor: `rgb(${ambientRgb.r}, ${ambientRgb.g}, ${ambientRgb.b})`,
-                    filter: 'blur(48px)',
-                    opacity: 0.35,
-                  }}
-                />
-                <div className="group relative w-28 sm:w-36 aspect-[2/3] rounded-xl overflow-hidden border border-white/[0.14] bg-neutral-950 shadow-2xl">
-                  <img
-                    src={effectivePosterUrl || selectedMedia.posterUrl}
-                    alt={selectedMedia.title}
-                    referrerPolicy="no-referrer"
-                    className="w-full h-full object-cover"
-                    onError={(e) => {
-                      const target = e.target as HTMLImageElement;
-                      if (selectedMedia.imdbId && !target.src.includes('metahub.space')) {
-                        target.src = `https://images.metahub.space/poster/medium/${selectedMedia.imdbId}/img`;
-                      }
-                    }}
-                  />
-
-                  {/* Top-Left Poster Swap Icon Button */}
-                  <button
-                    type="button"
-                    onClick={() => setIsPosterPickerOpen(true)}
-                    title="Change Poster"
-                    aria-label="Change Poster"
-                    className="absolute top-2 left-2 z-20 w-7 h-7 sm:w-8 sm:h-8 rounded-full bg-black/75 hover:bg-[#F5C518] text-white hover:text-black border border-white/25 backdrop-blur-md flex items-center justify-center shadow-lg transition-all active:scale-90"
-                  >
-                    <Layers className="w-3.5 h-3.5" />
-                  </button>
-
-                  {watched && (
-                    <div className="absolute bottom-2 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-[#F5C518] text-black text-[10px] font-black uppercase tracking-wider flex items-center gap-1 shadow-xl whitespace-nowrap">
-                      <Check className="w-2.5 h-2.5 stroke-[3]" />
-                      <span>WATCHED</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              {/* Right Title Logo / Metadata / Vector Score Badges */}
-              <div className="flex-1 min-w-0 pt-2 sm:pt-8 space-y-2">
-                {/* Official TMDB Title Logo (Fallback to Bold Title Text) */}
-                {selectedMedia.logoUrl && logoStatus !== 'error' && (
-                  <img
-                    src={selectedMedia.logoUrl}
-                    alt={selectedMedia.title}
-                    onLoad={() => setLogoStatus('loaded')}
-                    onError={() => setLogoStatus('error')}
-                    className={`max-h-12 sm:max-h-16 max-w-[200px] sm:max-w-[340px] object-contain object-left drop-shadow-[0_4px_16px_rgba(0,0,0,0.85)] ${
-                      logoStatus === 'loaded' ? 'block' : 'hidden'
-                    }`}
-                  />
-                )}
-
-                {logoStatus !== 'loaded' && (
-                  <h1 className="text-xl sm:text-3xl font-black text-white tracking-tight text-balance leading-tight">
-                    {selectedMedia.title}
-                  </h1>
-                )}
-
-                {hasValidCreator ? (
-                  <p className="text-xs sm:text-sm font-semibold text-white/85 truncate">
-                    <span>{isTv ? 'Created by ' : 'Directed by '}</span>
-                    <button
-                      type="button"
-                      onClick={() => openActorProfile(rawCreator.split(',')[0].trim())}
-                      className="text-white hover:text-[#F5C518] underline decoration-white/25 hover:decoration-[#F5C518] underline-offset-2 transition-colors"
-                    >
-                      {rawCreator}
-                    </button>
-                  </p>
-                ) : (
-                  <p className="text-xs sm:text-sm font-semibold text-white/75">
-                    {creatorLabel}
-                  </p>
-                )}
-
-                {/* Year • Runtime • Genres */}
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-[#9BA1A6]">
-                  <span className="font-mono text-white font-semibold">
-                    {selectedMedia.releaseYear}
-                  </span>
-                  <span aria-hidden="true" className="text-white/25">•</span>
-                  <span className="font-mono">{selectedMedia.runtimeMinutes}m</span>
-                  {selectedMedia.seasonsCount && (
-                    <>
-                      <span aria-hidden="true" className="text-white/25">•</span>
-                      <span className="font-mono text-[#F5C518] font-bold">
-                        {selectedMedia.seasonsCount}{' '}
-                        {selectedMedia.seasonsCount === 1 ? 'Season' : 'Seasons'}
-                      </span>
-                    </>
-                  )}
-                  {selectedMedia.genres.length > 0 && (
-                    <>
-                      <span aria-hidden="true" className="text-white/25">•</span>
-                      <span>{selectedMedia.genres.slice(0, 3).join(' · ')}</span>
-                    </>
-                  )}
-                </div>
-
-                {/* Vector Score Badges Row */}
-                <div className="pt-0.5">
-                  {(() => {
-                    const effectivePulseScore = isTv
-                      ? seriesRatingData.average !== null
-                        ? seriesRatingData.average
-                        : communityUserScore
-                      : savedMovieRating > 0
-                      ? savedMovieRating
-                      : communityUserScore;
-
-                    return (
-                      <>
-                        <RatingStrip
-                          media={{
-                            releaseDate: selectedMedia.releaseDate,
-                            releaseYear: selectedMedia.releaseYear,
-                            voteCount: selectedMedia.voteCount,
-                            status: selectedMedia.status,
-                            imdbRating: imdbScore,
-                            rottenTomatoes: rtScore,
-                            userScore: effectivePulseScore,
-                          }}
-                          size="sm"
-                        />
-                        {!mediaUnreleased && effectivePulseScore === undefined && (
-                          <p className="text-[11px] text-[#9BA1A6] font-sans mt-1">
-                            {isTv
-                              ? 'No Pulse ratings yet — rate episodes below to generate a Pulse ★ score.'
-                              : 'No Pulse ratings yet — tap stars below to be the first.'}
-                          </p>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
-              </div>
-            </div>
-
-            {/* Single-Line Action Row (+ LOG, WATCHLIST, Heart) + Dedicated Movie Half-Star Rating Row */}
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2.5 w-full">
-                {!mediaUnreleased && (
-                  <button
-                    type="button"
-                    onClick={handleLogButtonClick}
-                    className="flex-1 sm:flex-initial h-11 px-4 sm:px-6 rounded-xl bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 shadow-lg shadow-amber-500/15 transition-transform active:scale-95 whitespace-nowrap"
-                  >
-                    <Plus className="w-4 h-4 stroke-[3] shrink-0" />
-                    <span>{isTv ? 'LOG EPISODE' : watched ? 'LOG AGAIN' : 'LOG'}</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => toggleWatchlist(selectedMedia.id)}
-                  className={`flex-1 sm:flex-initial h-11 px-3.5 sm:px-5 rounded-xl border text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all active:scale-95 whitespace-nowrap ${
-                    inWatchlist
-                      ? 'bg-[#F5C518]/15 border-[#F5C518] text-[#F5C518]'
-                      : mediaUnreleased
-                      ? 'bg-[#F5C518] hover:bg-amber-400 border-[#F5C518] text-black font-black'
-                      : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/[0.15] text-white'
-                  }`}
-                >
-                  <Bookmark className={`w-4 h-4 shrink-0 ${inWatchlist ? 'fill-current' : ''}`} />
-                  <span>
-                    {mediaUnreleased
-                      ? inWatchlist
-                        ? 'Notify Me on Release ✓'
-                        : 'Notify Me on Release'
-                      : inWatchlist
-                      ? 'Watchlisted'
-                      : 'Watchlist'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleHeartClick}
-                  title="Toggle Top 4 Favorite"
-                  aria-label="Toggle Top 4 Favorite"
-                  className={`w-11 h-11 shrink-0 rounded-xl border flex items-center justify-center transition-all duration-200 active:scale-90 ${
-                    heartAnimating ? 'scale-125' : 'scale-100'
-                  } ${
-                    isFavorite
-                      ? 'bg-rose-600 text-white border-rose-500 shadow-lg shadow-rose-500/25'
-                      : 'bg-white/[0.06] hover:bg-white/[0.12] text-[#9BA1A6] hover:text-white border-white/[0.15]'
-                  }`}
-                >
-                  <Heart className={`w-4 h-4 ${isFavorite ? 'fill-current' : ''}`} />
-                </button>
-              </div>
-
-              {/* Interactive Half-Star Bar (Movies Only & Released Only — TV Series uses Calculated Episode Average) */}
-              {!isTv && !mediaUnreleased && (
-                <div className="inline-flex items-center gap-2.5 h-10 px-3.5 rounded-xl bg-black/70 border border-white/[0.12]">
-                  <div
-                    ref={starTrackRef}
-                    onPointerDown={handleInlinePointerDown}
-                    onPointerMove={handleInlinePointerMove}
-                    onPointerUp={handleInlinePointerUp}
-                    onPointerCancel={() => {
-                      setIsDraggingInlineStars(false);
-                      setInlineHoverRating(null);
-                    }}
-                    onMouseLeave={() => {
-                      if (!isDraggingInlineStars) setInlineHoverRating(null);
-                    }}
-                    role="slider"
-                    aria-label="Instant half-star movie rating"
-                    aria-valuemin={0}
-                    aria-valuemax={5}
-                    aria-valuenow={savedMovieRating}
-                    className="touch-none select-none cursor-pointer flex items-center gap-0.5"
-                  >
-                    {[1, 2, 3, 4, 5].map((starIndex) => {
-                      const halfVal = starIndex - 0.5;
-                      const isFull = displayMovieRating >= starIndex;
-                      const isHalf = !isFull && displayMovieRating >= halfVal;
-                      const isPopped = poppedMovieStar === starIndex;
-
-                      return (
-                        <div
-                          key={starIndex}
-                          className={`relative w-7 h-8 flex items-center justify-center pointer-events-none transition-transform duration-200 ease-out ${
-                            isPopped
-                              ? 'star-pop-active'
-                              : isFull || isHalf
-                              ? 'scale-110'
-                              : 'scale-100'
-                          }`}
-                        >
-                          <Star className="w-5 h-5 text-white/20" />
-                          {(isFull || isHalf) && (
-                            <div
-                              className="absolute inset-0 flex items-center justify-center"
-                              style={isHalf ? { clipPath: 'inset(0 50% 0 0)' } : undefined}
-                            >
-                              <Star className="w-5 h-5 text-[#F5C518] fill-[#F5C518] drop-shadow-[0_0_10px_rgba(245,197,24,0.65)]" />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-
-                  <span className="text-xs font-mono font-bold tabular-nums min-w-[2.8rem] text-[#F5C518]">
-                    {displayMovieRating > 0 ? `${displayMovieRating.toFixed(1)} ★` : 'Rate'}
-                  </span>
-                </div>
-              )}
-            </div>
-          </div>
-        </div>
-
-        {/* COMPACT SERIES PROGRESS STRIP (TV ONLY) */}
-        {isTv && (
-          <div className="px-5 sm:px-7 py-3.5 border-b border-white/[0.08] bg-black/50">
-            <div className="flex items-center justify-between gap-3 text-xs mb-2">
-              <div className="min-w-0">
-                <span className="text-[10px] font-black uppercase tracking-widest text-[#F5C518] mr-2">
-                  Series Progress
-                </span>
-                <span className="font-mono text-white font-semibold">
-                  {nextEpisode
-                    ? `Up Next: S${String(nextEpisode.season).padStart(2, '0')}E${String(
-                        nextEpisode.episodeNumber
-                      ).padStart(2, '0')}`
-                    : 'Series Complete'}{' '}
-                  <span className="text-[#9BA1A6]">
-                    · {watchedTotalCount}/{totalSeriesEpisodes || watchedTotalCount} eps
-                  </span>
-                </span>
-              </div>
-
-              {!mediaUnreleased && nextEpisode && (
-                <button
-                  type="button"
-                  onClick={handleLogNextEpisode}
-                  className="px-3 py-1.5 rounded-full bg-white/[0.08] hover:bg-[#F5C518] hover:text-black text-white text-[11px] font-bold uppercase tracking-wider flex items-center gap-1 transition-colors shrink-0"
-                >
-                  <Plus className="w-3 h-3 stroke-[3]" />
-                  <span>Next Ep</span>
-                </button>
-              )}
-            </div>
-
-            <div className="w-full h-1.5 bg-white/[0.08] rounded-full overflow-hidden">
+          {/* Ultra-Thin Series Progress Line right under Hero (TV Only) */}
+          {isTv && totalSeriesEpisodes > 0 && (
+            <div className="w-full h-[2px] bg-white/[0.08] overflow-hidden">
               <div
-                className="h-full bg-[#F5C518] transition-all duration-300"
-                style={{ width: `${overallSeriesPct}%` }}
+                className="h-full w-full origin-left bg-[var(--accent)] transition-transform duration-300 ease-out"
+                style={{
+                  transform: `scaleX(${Math.max(0.01, overallSeriesPct / 100).toFixed(4)})`,
+                }}
               />
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
-        {/* View Switcher for TV Series */}
-        {isTv && (
-          <div className="px-5 sm:px-7 border-b border-white/[0.08] flex items-center gap-2 py-3">
-            <button
-              onClick={() => setActiveTab('overview')}
-              className={`px-4 py-2 rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors ${
-                activeTab === 'overview'
-                  ? 'bg-white text-black'
-                  : 'text-[#9BA1A6] hover:text-white bg-white/[0.04]'
-              }`}
-            >
-              <Info className="w-3.5 h-3.5" />
-              <span>Overview &amp; Cast</span>
-            </button>
-            <button
-              onClick={() => setActiveTab('episodes')}
-              className={`px-4 py-2 rounded-full text-xs font-bold uppercase tracking-wider flex items-center gap-1.5 transition-colors ${
-                activeTab === 'episodes'
-                  ? 'bg-[#F5C518] text-black'
-                  : 'text-[#9BA1A6] hover:text-white bg-white/[0.04]'
-              }`}
-            >
-              <ListOrdered className="w-3.5 h-3.5" />
-              <span>Season &amp; Episode Guide</span>
-            </button>
-          </div>
-        )}
+        {/* CLEAN HORIZONTAL UNDERLINE TABS (Overview, Episodes, Reviews) */}
+        <div className="sticky top-0 z-30 px-5 sm:px-8 bg-[var(--bg-canvas)]/92 backdrop-blur-xl border-b border-white/[0.08] flex items-center gap-6 overflow-x-auto no-scrollbar">
+          {(
+            [
+              { id: 'overview', label: 'Overview' },
+              ...(isTv ? ([{ id: 'episodes', label: 'Episodes' }] as const) : []),
+              { id: 'reviews', label: `Reviews (${reviews.length})` },
+            ] as const
+          ).map((tab) => {
+            const isTabActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative py-3.5 text-xs sm:text-sm font-semibold tracking-wide transition-colors whitespace-nowrap shrink-0 ${
+                  isTabActive ? 'text-white' : 'text-[#9BA1A6] hover:text-white'
+                }`}
+              >
+                <span>{tab.label}</span>
+                {isTabActive && (
+                  <motion.span
+                    layoutId="detail-modal-tab-underline"
+                    transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                    className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[var(--accent)]"
+                  />
+                )}
+              </button>
+            );
+          })}
+        </div>
 
-        {/* TAB 1: SYNOPSIS (CLAMPED 3 LINES), HORIZONTAL CAST ROW, COMMUNITY REVIEWS */}
-        {(!isTv || activeTab === 'overview') && (
+        {/* TAB 1: OVERVIEW (Synopsis, Friends Rated, Where to Watch, Elevated Cast Cards) */}
+        {activeTab === 'overview' && (
           <div className="view-enter">
             {/* Clamped Synopsis */}
             <div className="px-5 sm:px-7 py-5">
@@ -1221,29 +1192,29 @@ export const MediaDetailModal: React.FC = () => {
                       <span className="sm:hidden">Watch</span>
                     </span>
 
-                    {visibleProviders.map((prov) => (
-                      <a
-                        key={`${prov.tier}_${prov.providerId}_${prov.providerName}`}
-                        href={wp.link || '#'}
-                        target={wp.link ? '_blank' : undefined}
-                        rel={wp.link ? 'noopener noreferrer' : undefined}
-                        onClick={(e) => {
-                          if (!wp.link) e.preventDefault();
-                        }}
-                        title={`${prov.providerName} (${prov.tier})`}
-                        className="h-8 pl-1 pr-2.5 rounded-full bg-black/75 hover:bg-white/[0.08] border border-white/[0.12] hover:border-[#F5C518]/50 inline-flex items-center gap-1.5 shrink-0 transition-colors"
-                      >
+                    {visibleProviders.map((prov) => {
+                      const directUrl = getProviderDirectUrl(prov.providerName, selectedMedia.title);
+                      return (
+                        <a
+                          key={`${prov.tier}_${prov.providerId}_${prov.providerName}`}
+                          href={directUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          title={`Find on ${prov.providerName} (${prov.tier})`}
+                          className="h-8 pl-1 pr-2.5 rounded-full bg-black/75 hover:bg-white/[0.08] border border-white/[0.12] hover:border-[#F5C518]/50 inline-flex items-center gap-1.5 shrink-0 transition-colors"
+                        >
                         <img
                           src={prov.logoUrl}
                           alt={prov.providerName}
                           referrerPolicy="no-referrer"
                           className="w-6 h-6 rounded-full object-cover shrink-0"
                         />
-                        <span className="text-[11px] font-semibold text-white/95 whitespace-nowrap">
-                          {prov.providerName}
-                        </span>
-                      </a>
-                    ))}
+                          <span className="text-[11px] font-semibold text-white/95 whitespace-nowrap">
+                            {prov.providerName}
+                          </span>
+                        </a>
+                      );
+                    })}
 
                     {hiddenCount > 0 && (
                       <button
@@ -1292,7 +1263,7 @@ export const MediaDetailModal: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 snap-x">
                   {selectedMedia.cast.map((c) => (
                     <button
                       key={c.id || c.name}
@@ -1303,27 +1274,33 @@ export const MediaDetailModal: React.FC = () => {
                           photoUrl: c.photoUrl,
                         })
                       }
-                      className="group w-28 sm:w-32 shrink-0 text-left bg-black border border-white/[0.08] hover:border-[#F5C518] rounded-xl overflow-hidden transition-all active:scale-[0.98]"
+                      className="group relative w-32 sm:w-36 aspect-[2/3] shrink-0 snap-start rounded-2xl overflow-hidden bg-neutral-900 ring-1 ring-white/[0.08] hover:ring-[var(--accent)]/70 transition-all duration-200 hover:-translate-y-1 active:scale-[0.97] text-left shadow-lg"
                     >
-                      <div className="w-full aspect-[3/4] bg-neutral-900 overflow-hidden">
-                        <img
-                          src={c.photoUrl}
-                          alt={c.name}
-                          referrerPolicy="no-referrer"
-                          loading="lazy"
-                          decoding="async"
-                          onError={(e) => {
-                            const target = e.target as HTMLImageElement;
-                            target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(c.name)}&background=18181b&color=F5C518&size=185&bold=true`;
-                          }}
-                          className="w-full h-full object-cover object-[50%_18%] group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-                      <div className="p-2">
-                        <span className="text-xs font-bold text-white block truncate group-hover:text-[#F5C518] transition-colors">
+                      <img
+                        src={c.photoUrl}
+                        alt={c.name}
+                        referrerPolicy="no-referrer"
+                        loading="lazy"
+                        decoding="async"
+                        onError={(e) => {
+                          const target = e.target as HTMLImageElement;
+                          target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(c.name)}&background=18181b&color=F5C518&size=185&bold=true`;
+                        }}
+                        className="w-full h-full object-cover object-top group-hover:scale-105 transition-transform duration-500"
+                      />
+                      {/* Subtle dark bottom scrim inside portrait card */}
+                      <div
+                        className="absolute inset-x-0 bottom-0 h-1/2 pointer-events-none"
+                        style={{
+                          background:
+                            'linear-gradient(to top, rgba(0,0,0,0.92) 0%, rgba(0,0,0,0.58) 52%, transparent 100%)',
+                        }}
+                      />
+                      <div className="absolute inset-x-0 bottom-0 p-2.5">
+                        <span className="text-xs font-semibold text-white block truncate group-hover:text-[var(--accent)] transition-colors leading-tight">
                           {c.name}
                         </span>
-                        <span className="text-[10px] text-[#9BA1A6] block truncate mt-0.5">
+                        <span className="text-[10px] font-medium text-white/65 block truncate mt-0.5 leading-tight">
                           {c.character}
                         </span>
                       </div>
@@ -1332,9 +1309,12 @@ export const MediaDetailModal: React.FC = () => {
                 </div>
               </div>
             )}
+          </div>
+        )}
 
-            {/* Community Reviews Section with Sleek Glass Cards & Frosted Spoiler Veil */}
-            <div className="px-5 sm:px-7 py-5 border-t border-white/[0.08] bg-black/25">
+        {/* TAB 3: DEDICATED REVIEWS TAB */}
+        {activeTab === 'reviews' && (
+            <div className="px-5 sm:px-8 py-5 bg-black/20 view-enter">
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h3 className="text-sm font-black text-white uppercase tracking-wider flex items-center gap-2">
@@ -1619,87 +1599,273 @@ export const MediaDetailModal: React.FC = () => {
                 </div>
               )}
             </div>
-          </div>
         )}
 
-        {/* TAB 2: INTERACTIVE SEASON & EPISODE GUIDE */}
+        {/* TAB 2: REDESIGNED SEASON & EPISODE GUIDE */}
         {isTv && activeTab === 'episodes' && (
-          <div className="px-5 sm:px-7 py-5 space-y-6 view-enter">
-            <div className="p-4 bg-black border border-white/[0.08] rounded-xl space-y-4">
-              <div className="flex flex-col md:flex-row md:items-start justify-between gap-3">
-                <div className="flex-1 min-w-0 flex flex-wrap items-center gap-1.5">
-                  {availableSeasons.map((s) => (
-                    <button
-                      key={s}
-                      onClick={() => setSelectedSeason(s)}
-                      className={`px-3.5 py-2 rounded-full text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
-                        selectedSeason === s
-                          ? 'bg-[#F5C518] text-black font-black'
-                          : 'bg-white/[0.06] text-[#9BA1A6] hover:text-white'
-                      }`}
-                    >
-                      Season {s}
-                    </button>
-                  ))}
+          <div className="px-5 sm:px-8 py-5 space-y-5 view-enter">
+            {/* Series Progress Header inside Episodes Tab */}
+            <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.08] space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs sm:text-sm font-medium">
+                  <span className="text-[var(--accent)] font-semibold">
+                    {nextEpisode ? 'Up Next:' : 'Complete'}
+                  </span>
+                  {nextEpisode && (
+                    <span className="px-2 py-0.5 rounded-full bg-white/[0.06] border border-white/[0.1] font-mono text-[11px] font-bold text-white">
+                      S{String(nextEpisode.season).padStart(2, '0')}E{String(nextEpisode.episodeNumber).padStart(2, '0')}
+                    </span>
+                  )}
+                  <span className="text-[#9BA1A6] tabular-nums">
+                    • {watchedTotalCount} / {totalSeriesEpisodes || watchedTotalCount} episodes
+                  </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {!mediaUnreleased && (
-                    <button
-                      type="button"
-                      onClick={() => markSeasonWatched(selectedMedia, selectedSeason)}
-                      className="py-2 px-3.5 rounded-lg text-xs font-bold uppercase tracking-wider bg-white/[0.06] hover:bg-[#F5C518] hover:text-black text-[#F5C518] border border-[#F5C518]/30 flex items-center gap-1.5 transition-colors whitespace-nowrap"
-                    >
-                      <CheckCheck className="w-3.5 h-3.5" />
-                      <span>Mark Season {selectedSeason} Watched</span>
-                    </button>
-                  )}
-                </div>
+                {!mediaUnreleased && nextEpisode && (
+                  <button
+                    type="button"
+                    onClick={(e) => void handleLogNextEpisode(e.currentTarget)}
+                    className="h-9 px-3.5 rounded-full bg-[var(--accent)] hover:brightness-110 text-black text-xs font-bold flex items-center gap-1 transition-all active:scale-95 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5 stroke-[3]" />
+                    <span>Next Ep</span>
+                  </button>
+                )}
               </div>
 
-              {currentSeasonEpisodes.length > 0 && (
-                <div className="space-y-1.5 pt-2 border-t border-white/[0.08]">
-                  <div className="flex items-center justify-between text-xs text-[#9BA1A6] font-mono">
-                    <span>Season {selectedSeason} Progress</span>
-                    <span>
-                      <strong className="text-white font-bold tabular-nums">
-                        {watchedSeasonEpisodesCount}
-                      </strong>{' '}
-                      / {currentSeasonEpisodes.length} Episodes ({seasonProgressPct}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-1.5 bg-white/[0.08] rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[#F5C518] transition-all duration-300"
-                      style={{ width: `${seasonProgressPct}%` }}
-                    />
-                  </div>
-                </div>
-              )}
+              <div className="w-full h-1.5 bg-white/[0.08] rounded-full overflow-hidden">
+                <div
+                  className="h-full w-full origin-left bg-[var(--accent)] transition-transform duration-300 ease-out"
+                  style={{
+                    transform: `scaleX(${Math.max(0, Math.min(1, overallSeriesPct / 100)).toFixed(4)})`,
+                  }}
+                />
+              </div>
             </div>
 
-            {/* Interactive 16:9 Episode Still Rows */}
+            {/* Sleek Horizontal Underline Season Selector + Mark Season Watched + View Toggle */}
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08]">
+              <div className="flex items-center gap-5 overflow-x-auto no-scrollbar">
+                {availableSeasons.map((s) => {
+                  const seasonMeta = (selectedMedia.seasons || []).find((sm) => sm.seasonNumber === s);
+                  const loadedSeasonEps = sortedEpisodes.filter((ep) => ep.season === s);
+                  const seasonTotal = seasonMeta?.episodeCount || loadedSeasonEps.length;
+                  const seasonWatchedCount =
+                    loadedSeasonEps.length > 0
+                      ? loadedSeasonEps.filter((ep) =>
+                          isEpisodeWatched(selectedMedia.id, ep.season, ep.episodeNumber)
+                        ).length
+                      : Array.from(watchedEpisodeKeys).filter((k) => k.startsWith(`s${s}e`)).length;
+                  const isSeasonComplete = seasonTotal > 0 && seasonWatchedCount >= seasonTotal;
+                  const isSelected = selectedSeason === s;
+
+                  return (
+                    <button
+                      key={s}
+                      type="button"
+                      onClick={() => setSelectedSeason(s)}
+                      className={`relative pb-3 text-xs sm:text-sm font-semibold whitespace-nowrap shrink-0 flex items-center gap-1.5 transition-colors ${
+                        isSelected ? 'text-white' : 'text-[#9BA1A6] hover:text-white'
+                      }`}
+                    >
+                      <span>Season {s}</span>
+                      {isSeasonComplete ? (
+                        <Check className="w-3.5 h-3.5 text-[var(--accent)] stroke-[3]" />
+                      ) : seasonTotal > 0 && seasonWatchedCount > 0 ? (
+                        <span className="text-[11px] font-medium tabular-nums text-[var(--accent)]/85">
+                          {seasonWatchedCount}/{seasonTotal}
+                        </span>
+                      ) : null}
+                      {isSelected && (
+                        <motion.span
+                          layoutId="season-tab-underline"
+                          transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                          className="absolute bottom-0 inset-x-0 h-[2px] rounded-full bg-[var(--accent)]"
+                        />
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="flex items-center gap-2 pb-2.5 shrink-0">
+                {!mediaUnreleased && (
+                  <button
+                    type="button"
+                    onClick={() => markSeasonWatched(selectedMedia, selectedSeason)}
+                    className="h-8 px-3 rounded-full text-xs font-medium text-[#9BA1A6] hover:text-[var(--accent)] hover:bg-white/[0.06] inline-flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                  >
+                    <CheckCheck className="w-3.5 h-3.5" />
+                    <span>Mark Season Watched</span>
+                  </button>
+                )}
+
+                {/* List / Compact Toggle */}
+                <div className="inline-flex items-center p-0.5 rounded-full bg-white/[0.05] border border-white/[0.1]">
+                  <button
+                    type="button"
+                    onClick={() => setEpisodeViewMode('list')}
+                    aria-label="List view"
+                    title="List View"
+                    className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                      episodeViewMode === 'list'
+                        ? 'bg-[var(--accent)] text-black'
+                        : 'text-[#9BA1A6] hover:text-white'
+                    }`}
+                  >
+                    <LayoutList className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEpisodeViewMode('compact')}
+                    aria-label="Compact grid view"
+                    title="Compact View"
+                    className={`w-7 h-7 rounded-full flex items-center justify-center transition-colors ${
+                      episodeViewMode === 'compact'
+                        ? 'bg-[var(--accent)] text-black'
+                        : 'text-[#9BA1A6] hover:text-white'
+                    }`}
+                  >
+                    <LayoutGrid className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Interactive Episode List / Compact Grid */}
             {loadingSeason ? (
-              <div className="space-y-2.5">
+              <div className="space-y-3">
                 {[1, 2, 3, 4].map((idx) => (
                   <div
                     key={idx}
-                    className="flex items-center gap-4 p-3.5 bg-black border border-white/[0.06] rounded-xl animate-pulse"
+                    className="flex items-center gap-4 p-3 bg-white/[0.02] border border-white/[0.06] rounded-2xl animate-pulse"
                   >
-                    <div className="w-36 sm:w-44 aspect-video bg-white/[0.06] rounded-lg shrink-0" />
+                    <div className="w-36 sm:w-44 aspect-video bg-white/[0.06] rounded-xl shrink-0" />
                     <div className="flex-1 space-y-2">
-                      <div className="h-4 w-2/3 bg-white/[0.08]" />
-                      <div className="h-3 w-1/3 bg-white/[0.05]" />
-                      <div className="h-3 w-full bg-white/[0.04]" />
+                      <div className="h-4 w-2/3 rounded bg-white/[0.08]" />
+                      <div className="h-3 w-1/3 rounded bg-white/[0.05]" />
+                      <div className="h-3 w-full rounded bg-white/[0.04]" />
                     </div>
                   </div>
                 ))}
               </div>
             ) : currentSeasonEpisodes.length === 0 ? (
-              <div className="p-8 text-center bg-black/40 border border-white/[0.08] rounded-xl text-[#9BA1A6] text-xs">
-                Episode records unavailable for Season {selectedSeason}. Use &ldquo;Mark Season {selectedSeason} Watched&rdquo; above to log manually.
+              <div className="p-8 text-center bg-white/[0.02] border border-white/[0.08] rounded-2xl text-[#9BA1A6] text-xs font-medium">
+                Episode records unavailable for Season {selectedSeason}. Use &ldquo;Mark Season Watched&rdquo; above to log manually.
+              </div>
+            ) : episodeViewMode === 'compact' ? (
+              /* COMPACT VIEW: Dense 2-3 Column Episode Cards for Fast Binge-Logging */
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                {currentSeasonEpisodes.map((ep) => {
+                  const isEpWatched = isEpisodeWatched(
+                    selectedMedia.id,
+                    ep.season,
+                    ep.episodeNumber
+                  );
+                  const epWatchEntry = getEpisodeWatchEntry(
+                    selectedMedia.id,
+                    ep.season,
+                    ep.episodeNumber
+                  );
+                  const epCode = `E${String(ep.episodeNumber).padStart(2, '0')}`;
+                  const showThumb = Boolean(ep.thumbnail) && !failedThumbs[ep.id];
+                  const epRuntime =
+                    ep.runtimeMinutes ||
+                    (selectedMedia.runtimeMinutes && selectedMedia.runtimeMinutes < 95
+                      ? selectedMedia.runtimeMinutes
+                      : undefined);
+                  const userEpRating =
+                    epWatchEntry && !epWatchEntry.isSeasonReview && epWatchEntry.userRating > 0
+                      ? epWatchEntry.userRating > 5
+                        ? epWatchEntry.userRating / 2
+                        : epWatchEntry.userRating
+                      : 0;
+
+                  const handleQuickToggle = async (e: React.MouseEvent<HTMLButtonElement>) => {
+                    e.stopPropagation();
+                    if (isEpWatched) {
+                      await unlogEpisode(selectedMedia, ep.season, ep.episodeNumber);
+                    } else {
+                      triggerFlyTo('diary', e.currentTarget, {
+                        posterUrl: ep.thumbnail || effectivePosterUrl || selectedMedia.posterUrl,
+                      });
+                      await logEpisodeWatched(selectedMedia, ep.season, ep.episodeNumber, ep.title);
+                    }
+                  };
+
+                  return (
+                    <div
+                      key={ep.id}
+                      onClick={() =>
+                        setSelectedEpisodeModal({ episode: ep, seasonNumber: ep.season })
+                      }
+                      className={`group cursor-pointer rounded-2xl overflow-hidden border transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] flex flex-col ${
+                        isEpWatched
+                          ? 'bg-[var(--accent)]/[0.06] border-[var(--accent)]/40'
+                          : 'bg-[var(--bg-card)]/90 hover:bg-[var(--bg-elevated)] border-white/[0.08] hover:border-[var(--accent)]/50'
+                      }`}
+                    >
+                      <div className="relative aspect-video bg-black overflow-hidden">
+                        {showThumb ? (
+                          <img
+                            src={ep.thumbnail}
+                            alt={`${epCode} ${ep.title}`}
+                            referrerPolicy="no-referrer"
+                            loading="lazy"
+                            decoding="async"
+                            onError={() =>
+                              setFailedThumbs((prev) => ({ ...prev, [ep.id]: true }))
+                            }
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center bg-gradient-to-br from-neutral-900 to-black text-white/30">
+                            <Film className="w-4 h-4" />
+                          </div>
+                        )}
+                        <span className="absolute top-2 left-2 px-1.5 py-0.5 bg-black/75 backdrop-blur-sm border border-white/15 rounded-md text-[10px] font-mono font-bold text-[var(--accent)]">
+                          {epCode}
+                        </span>
+                        {!mediaUnreleased && (
+                          <button
+                            type="button"
+                            onClick={handleQuickToggle}
+                            aria-label={isEpWatched ? `Unlog ${epCode}` : `Mark ${epCode} watched`}
+                            className={`absolute top-2 right-2 w-7 h-7 rounded-full flex items-center justify-center border backdrop-blur-md transition-all active:scale-90 ${
+                              isEpWatched
+                                ? 'bg-[var(--accent)] border-[var(--accent)] text-black shadow-md'
+                                : 'bg-black/60 hover:bg-[var(--accent)]/25 border-white/25 text-white hover:border-[var(--accent)] hover:text-[var(--accent)]'
+                            }`}
+                          >
+                            <Check className="w-3.5 h-3.5 stroke-[3]" />
+                          </button>
+                        )}
+                      </div>
+
+                      <div className="p-2.5 space-y-0.5">
+                        <h4 className="text-xs font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                          {ep.title}
+                        </h4>
+                        <div className="flex items-center gap-1.5 text-[11px] font-medium text-[#9BA1A6] tabular-nums">
+                          {epRuntime && <span className="font-mono">{epRuntime}m</span>}
+                          {epRuntime && (userEpRating > 0 || (ep.voteAverage && ep.voteAverage > 0)) && (
+                            <span className="text-white/25">•</span>
+                          )}
+                          {userEpRating > 0 ? (
+                            <span className="text-[var(--accent)] font-semibold">
+                              ★ {userEpRating.toFixed(1)}
+                            </span>
+                          ) : ep.voteAverage && ep.voteAverage > 0 ? (
+                            <span className="text-white/75">★ {ep.voteAverage.toFixed(1)}</span>
+                          ) : null}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             ) : (
+              /* LIST VIEW: Clean 16:9 Still, Inline Sans Metadata, 2-Line Synopsis, Single Circular Watched Button */
               <div className="space-y-2.5">
                 {currentSeasonEpisodes.map((ep) => {
                   const isEpWatched = isEpisodeWatched(
@@ -1720,9 +1886,6 @@ export const MediaDetailModal: React.FC = () => {
                       ? selectedMedia.runtimeMinutes
                       : undefined);
                   const epDate = ep.released ? ep.released.substring(0, 10) : '';
-                  const metaParts: string[] = [];
-                  if (epDate) metaParts.push(epDate);
-                  if (epRuntime) metaParts.push(`${epRuntime}m`);
 
                   const userEpRating =
                     epWatchEntry && !epWatchEntry.isSeasonReview && epWatchEntry.userRating > 0
@@ -1731,20 +1894,15 @@ export const MediaDetailModal: React.FC = () => {
                         : epWatchEntry.userRating
                       : 0;
 
-                  const openEpisodeSheet = () =>
-                    openLogModal(selectedMedia, {
-                      seasonNumber: ep.season,
-                      episodeNumber: ep.episodeNumber,
-                      episodeTitle: ep.title,
-                      editEntry:
-                        epWatchEntry && !epWatchEntry.isSeasonReview ? epWatchEntry : undefined,
-                    });
-
-                  const handleCheckmarkClick = async () => {
+                  const handleQuickToggle = async (e: React.MouseEvent<HTMLButtonElement>) => {
+                    e.stopPropagation();
                     if (isEpWatched) {
                       await unlogEpisode(selectedMedia, ep.season, ep.episodeNumber);
                     } else {
-                      openEpisodeSheet();
+                      triggerFlyTo('diary', e.currentTarget, {
+                        posterUrl: ep.thumbnail || effectivePosterUrl || selectedMedia.posterUrl,
+                      });
+                      await logEpisodeWatched(selectedMedia, ep.season, ep.episodeNumber, ep.title);
                     }
                   };
 
@@ -1754,16 +1912,16 @@ export const MediaDetailModal: React.FC = () => {
                       onClick={() =>
                         setSelectedEpisodeModal({ episode: ep, seasonNumber: ep.season })
                       }
-                      className={`group cursor-pointer flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 p-3 sm:p-3.5 border rounded-xl transition-all duration-200 ${
+                      className={`group cursor-pointer flex items-center justify-between gap-3.5 p-3 rounded-2xl border transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.99] ${
                         isEpWatched
                           ? 'bg-[var(--accent)]/[0.06] border-[var(--accent)]/35'
-                          : 'bg-[var(--bg-card)] hover:bg-black/80 border-[var(--border-color)] hover:border-[var(--accent)]/50'
+                          : 'bg-[var(--bg-card)]/85 hover:bg-[var(--bg-elevated)] border-white/[0.08] hover:border-[var(--accent)]/50'
                       }`}
                     >
                       <div className="flex items-start sm:items-center gap-3.5 min-w-0 flex-1">
                         <div
-                          className={`relative w-32 sm:w-44 aspect-video bg-black border rounded-lg overflow-hidden shrink-0 ${
-                            isEpWatched ? 'border-[var(--accent)]/50' : 'border-[var(--border-color)]'
+                          className={`relative w-28 sm:w-40 aspect-video bg-black border rounded-xl overflow-hidden shrink-0 ${
+                            isEpWatched ? 'border-[var(--accent)]/50' : 'border-white/[0.1]'
                           }`}
                         >
                           {showThumb ? (
@@ -1771,6 +1929,8 @@ export const MediaDetailModal: React.FC = () => {
                               src={ep.thumbnail}
                               alt={`${epCode} ${ep.title}`}
                               referrerPolicy="no-referrer"
+                              loading="lazy"
+                              decoding="async"
                               onError={() =>
                                 setFailedThumbs((prev) => ({ ...prev, [ep.id]: true }))
                               }
@@ -1780,32 +1940,29 @@ export const MediaDetailModal: React.FC = () => {
                             <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-neutral-900 to-black text-white/30 gap-1">
                               <Film className="w-4 h-4" />
                               <span className="font-mono text-[10px] tracking-widest uppercase">
-                                S{String(ep.season).padStart(2, '0')} · {epCode}
+                                {epCode}
                               </span>
                             </div>
                           )}
 
-                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-black/85 backdrop-blur-sm border border-white/15 rounded text-[10px] font-mono font-black text-[var(--accent)] tracking-wider">
+                          <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 bg-black/75 backdrop-blur-sm border border-white/15 rounded-md text-[10px] font-mono font-bold text-[var(--accent)]">
                             {epCode}
                           </span>
                         </div>
 
                         <div className="min-w-0 flex-1">
-                          <h4 className="text-sm font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                          <h4 className="text-sm font-semibold text-white truncate group-hover:text-[var(--accent)] transition-colors">
                             {ep.title}
                           </h4>
 
-                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-[#9BA1A6] font-mono mt-0.5">
-                            {metaParts.map((part, idx) => (
-                              <React.Fragment key={part}>
-                                {idx > 0 && <span className="text-white/25">•</span>}
-                                <span>{part}</span>
-                              </React.Fragment>
-                            ))}
+                          <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium text-[#9BA1A6] mt-0.5 tabular-nums">
+                            {epDate && <span>{epDate}</span>}
+                            {epDate && epRuntime && <span className="text-white/25">•</span>}
+                            {epRuntime && <span className="font-mono">{epRuntime}m</span>}
                             {typeof ep.voteAverage === 'number' && ep.voteAverage > 0 && (
                               <>
-                                {metaParts.length > 0 && <span className="text-white/25">•</span>}
-                                <span className="text-[var(--accent)] font-bold">
+                                {(epDate || epRuntime) && <span className="text-white/25">•</span>}
+                                <span className="text-[var(--accent)] font-semibold">
                                   ★ {ep.voteAverage.toFixed(1)}
                                 </span>
                               </>
@@ -1813,7 +1970,7 @@ export const MediaDetailModal: React.FC = () => {
                             {userEpRating > 0 && (
                               <>
                                 <span className="text-white/25">•</span>
-                                <span className="text-white font-bold">
+                                <span className="text-white font-semibold">
                                   You: ★ {userEpRating.toFixed(1)}
                                 </span>
                               </>
@@ -1821,7 +1978,7 @@ export const MediaDetailModal: React.FC = () => {
                           </div>
 
                           {ep.overview && (
-                            <p className="text-xs text-[#9BA1A6]/90 line-clamp-2 mt-1 leading-relaxed">
+                            <p className="text-xs font-normal text-[#9BA1A6]/90 line-clamp-2 mt-1 leading-relaxed">
                               {ep.overview}
                             </p>
                           )}
@@ -1829,46 +1986,27 @@ export const MediaDetailModal: React.FC = () => {
                       </div>
 
                       {!mediaUnreleased && (
-                        <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              openEpisodeSheet();
-                            }}
-                            title={`Log & Rate ${epCode}`}
-                            className="h-11 px-3 rounded-xl bg-white/[0.04] hover:bg-white/[0.12] border border-white/[0.1] hover:border-white/[0.25] text-[#9BA1A6] hover:text-white text-[11px] font-semibold flex items-center gap-1.5 transition-colors"
-                          >
-                            <MessageSquarePlus className="w-3.5 h-3.5 text-[var(--accent)]" />
-                            <span>{isEpWatched ? 'Edit Rating' : 'Log & Rate'}</span>
-                          </button>
-
-                          {/* Circular Checkmark: Clicking watched yellow ✓ immediately unlogs; unwatched opens 2-step Log sheet */}
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              handleCheckmarkClick();
-                            }}
-                            aria-label={isEpWatched ? `Unlog ${epCode}` : `Log ${epCode} watched`}
-                            title={
-                              isEpWatched
-                                ? 'Click to unmark watched & remove from Diary'
-                                : 'Click to log episode watched'
-                            }
-                            className={`w-11 h-11 rounded-full flex items-center justify-center border transition-all duration-200 active:scale-90 ${
-                              isEpWatched
-                                ? 'bg-[var(--accent)] hover:brightness-110 border-[var(--accent)] text-black shadow-md shadow-amber-500/20'
-                                : 'bg-white/[0.04] hover:bg-[var(--accent)]/15 border-white/[0.2] hover:border-[var(--accent)] text-[#9BA1A6] hover:text-[var(--accent)]'
+                        <button
+                          type="button"
+                          onClick={handleQuickToggle}
+                          aria-label={isEpWatched ? `Unlog ${epCode}` : `Mark ${epCode} watched`}
+                          title={
+                            isEpWatched
+                              ? 'Unmark watched & remove from Diary'
+                              : 'Mark episode watched'
+                          }
+                          className={`w-10 h-10 rounded-full flex items-center justify-center border shrink-0 transition-all duration-200 active:scale-90 ${
+                            isEpWatched
+                              ? 'bg-[var(--accent)] hover:brightness-110 border-[var(--accent)] text-black shadow-md shadow-amber-500/20'
+                              : 'bg-white/[0.04] hover:bg-[var(--accent)]/15 border-white/[0.2] hover:border-[var(--accent)] text-[#9BA1A6] hover:text-[var(--accent)]'
+                          }`}
+                        >
+                          <Check
+                            className={`w-4 h-4 stroke-[3] transition-transform duration-200 ${
+                              isEpWatched ? 'scale-105' : 'opacity-60 group-hover:opacity-100'
                             }`}
-                          >
-                            <Check
-                              className={`w-4 h-4 stroke-[3] transition-transform duration-200 ${
-                                isEpWatched ? 'scale-105' : 'opacity-60 group-hover:opacity-100'
-                              }`}
-                            />
-                          </button>
-                        </div>
+                          />
+                        </button>
                       )}
                     </div>
                   );
@@ -1921,9 +2059,9 @@ export const MediaDetailModal: React.FC = () => {
                       </h5>
                       <div className="flex items-center justify-between text-[11px] text-[#9BA1A6] mt-1 font-mono">
                         <span>{rec.releaseYear}</span>
-                        {!isUnreleased(rec) && (rec.imdbRating || rec.rating) > 0 && (
+                        {!isUnreleased(rec) && (getCommunityUserScore(rec) ?? 0) > 0 && (
                           <span className="text-[var(--accent)] font-bold tabular-nums">
-                            ★ {(rec.imdbRating || rec.rating).toFixed(1)}
+                            ★ {(getCommunityUserScore(rec) ?? 0).toFixed(1)}
                           </span>
                         )}
                       </div>

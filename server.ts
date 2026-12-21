@@ -1240,6 +1240,104 @@ app.get('/api/actors/lookup', async (req: Request, res: Response) => {
   }
 });
 
+// Pulse+ Membership Checkout Session (Stripe REST API or Lemon Squeezy link)
+app.post('/api/create-checkout-session', async (req: Request, res: Response) => {
+  try {
+    const rawPlan = String(req.body?.plan || 'yearly').toLowerCase();
+    const plan: 'monthly' | 'yearly' = rawPlan === 'monthly' ? 'monthly' : 'yearly';
+    const userId = typeof req.body?.userId === 'string' ? req.body.userId.slice(0, 128) : '';
+    const userEmail = typeof req.body?.email === 'string' ? req.body.email.trim().slice(0, 200) : '';
+
+    // Validate return origin cleanly to prevent open redirects
+    let returnBase = process.env.APP_URL || '';
+    const reqOrigin = typeof req.headers.origin === 'string' ? req.headers.origin : '';
+    if (!returnBase && /^https?:\/\/[a-zA-Z0-9.-]+(:\d+)?$/.test(reqOrigin)) {
+      returnBase = reqOrigin;
+    }
+    if (!/^https?:\/\//.test(returnBase)) {
+      returnBase = `http://localhost:${port}`;
+    }
+    returnBase = returnBase.replace(/\/+$/, '');
+
+    // Option A: Stripe Checkout Session via REST API
+    const stripeKey = (process.env.STRIPE_SECRET_KEY || '').trim();
+    const stripePriceId = (
+      plan === 'monthly'
+        ? process.env.STRIPE_PRICE_ID_MONTHLY || ''
+        : process.env.STRIPE_PRICE_ID_YEARLY || ''
+    ).trim();
+
+    if (stripeKey && stripePriceId) {
+      const form = new URLSearchParams();
+      form.set('mode', 'subscription');
+      form.set('line_items[0][price]', stripePriceId);
+      form.set('line_items[0][quantity]', '1');
+      form.set('success_url', `${returnBase}/?checkout=success&plan=${plan}`);
+      form.set('cancel_url', `${returnBase}/?checkout=cancelled`);
+      if (userId) form.set('client_reference_id', userId);
+      if (userEmail && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(userEmail)) {
+        form.set('customer_email', userEmail);
+      }
+
+      const stripeRes = await fetch('https://api.stripe.com/v1/checkout/sessions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${stripeKey}`,
+          'Content-Type': 'application/x-www-form-urlencoded',
+        },
+        body: form.toString(),
+      });
+
+      const stripeData = await stripeRes.json();
+      if (!stripeRes.ok || !stripeData?.url) {
+        return res.status(502).json({
+          configured: true,
+          error: stripeData?.error?.message || 'Unable to start checkout session.',
+        });
+      }
+
+      return res.json({
+        configured: true,
+        provider: 'stripe',
+        url: stripeData.url,
+        plan,
+      });
+    }
+
+    // Option B: Lemon Squeezy hosted checkout URL
+    const lsUrl = (
+      plan === 'monthly'
+        ? process.env.LEMON_SQUEEZY_CHECKOUT_URL_MONTHLY || ''
+        : process.env.LEMON_SQUEEZY_CHECKOUT_URL_YEARLY || ''
+    ).trim();
+
+    if (lsUrl && /^https:\/\/[a-zA-Z0-9.-]+\/checkout/.test(lsUrl)) {
+      const checkoutUrl = new URL(lsUrl);
+      if (userEmail) checkoutUrl.searchParams.set('checkout[email]', userEmail);
+      if (userId) checkoutUrl.searchParams.set('checkout[custom][user_id]', userId);
+      return res.json({
+        configured: true,
+        provider: 'lemonsqueezy',
+        url: checkoutUrl.toString(),
+        plan,
+      });
+    }
+
+    // Dev fallback — never silently unlock Pulse+ for free
+    return res.status(200).json({
+      configured: false,
+      message: 'Checkout not configured yet',
+      plan,
+    });
+  } catch (err: any) {
+    console.error('Checkout session error:', err?.message || err);
+    return res.status(500).json({
+      configured: false,
+      error: 'Unable to initialize checkout right now.',
+    });
+  }
+});
+
 async function startServer() {
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

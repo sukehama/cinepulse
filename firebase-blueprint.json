@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Public profile details for a CinePulse user",
+      "description": "Public profile details for a Pulse user",
       "type": "object",
       "properties": {
         "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -214,6 +214,19 @@
         "updatedAt": { "type": "string", "maxLength": 100 }
       },
       "required": ["userId", "mediaId", "title", "mediaType", "progressPercent", "updatedAt"]
+    },
+    "FollowEntry": {
+      "title": "FollowEntry",
+      "description": "One-way follow relationship stored under /users/{userId}/following/{targetUid}",
+      "type": "object",
+      "properties": {
+        "targetUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 100 },
+        "handle": { "type": "string", "maxLength": 64 },
+        "photoURL": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["targetUid", "displayName"]
     }
   },
   "firestore": {
@@ -245,9 +258,21 @@
       "schema": "UserProfileShowcase",
       "description": "Atomic Top 4 showcase favorites mirror"
     },
+    "/users/{userId}/following/{targetUid}": {
+      "schema": "FollowEntry",
+      "description": "Accounts followed by this user"
+    },
     "/users/{userId}/likes/{likerUid}": {
       "schema": "ProfileLike",
       "description": "Profile likes given by community members"
+    },
+    "/publicLists/{listId}": {
+      "schema": "CustomList",
+      "description": "Published community public lists mirrored for Discover and Search"
+    },
+    "/publicLists/{listId}/likes/{likerUid}": {
+      "schema": "ProfileLike",
+      "description": "Likes on public lists"
     },
     "/appConfig/{configId}": {
       "schema": "AppGlobalConfig",
@@ -255,7 +280,7 @@
     },
     "/reviews/{reviewId}": {
       "schema": "CommunityReview",
-      "description": "Public film and series reviews"
+      "description": "Public film, series, and episode reviews"
     },
     "/activities/{activityId}": {
       "schema": "ActivityItem",

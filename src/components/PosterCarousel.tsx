@@ -11,7 +11,7 @@ interface PosterCarouselProps {
   matchMap?: Record<string, { matchPercent: number; reason: string }>;
 }
 
-export const PosterCarousel: React.FC<PosterCarouselProps> = ({
+const PosterCarouselInner: React.FC<PosterCarouselProps> = ({
   title,
   icon,
   items,
@@ -53,7 +53,6 @@ export const PosterCarousel: React.FC<PosterCarouselProps> = ({
     });
   };
 
-  // Support Shift+Wheel or horizontal trackpad wheel cleanly without trapping normal vertical page scroll
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
     const el = scrollRef.current;
     if (!el) return;
@@ -103,7 +102,7 @@ export const PosterCarousel: React.FC<PosterCarouselProps> = ({
 
   return (
     <section className="space-y-4">
-      <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+      <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
         <div className="flex items-center gap-2.5">
           {icon}
           <h3 className="text-base sm:text-lg font-bold text-white tracking-tight">
@@ -117,7 +116,7 @@ export const PosterCarousel: React.FC<PosterCarouselProps> = ({
               onClick={() => scrollByAmount('left')}
               disabled={!canScrollLeft}
               aria-label={`Scroll ${title} left`}
-              className="w-7 h-7 flex items-center justify-center bg-[#0a0a0c] border border-white/[0.1] text-white hover:border-[#F5C518] hover:text-[#F5C518] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+              className="w-8 h-8 rounded-full flex items-center justify-center bg-white/[0.04] border border-white/[0.08] text-white hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-25 disabled:pointer-events-none transition-all active:scale-95"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -126,7 +125,7 @@ export const PosterCarousel: React.FC<PosterCarouselProps> = ({
               onClick={() => scrollByAmount('right')}
               disabled={!canScrollRight}
               aria-label={`Scroll ${title} right`}
-              className="w-7 h-7 flex items-center justify-center bg-[#0a0a0c] border border-white/[0.1] text-white hover:border-[#F5C518] hover:text-[#F5C518] disabled:opacity-30 disabled:pointer-events-none transition-colors"
+              className="w-8 h-8 rounded-full flex items-center justify-center bg-white/[0.04] border border-white/[0.08] text-white hover:border-[var(--accent)] hover:text-[var(--accent)] disabled:opacity-25 disabled:pointer-events-none transition-all active:scale-95"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -135,19 +134,39 @@ export const PosterCarousel: React.FC<PosterCarouselProps> = ({
       </div>
 
       <div className="relative group/rail">
+        {/* Left & Right Subtle Edge Fade Masks */}
+        {canScrollLeft && !isLoading && (
+          <div
+            aria-hidden="true"
+            className="hidden sm:block pointer-events-none absolute inset-y-0 left-0 w-12 z-20"
+            style={{
+              background: 'linear-gradient(to right, var(--bg-canvas, #09090b), transparent)',
+            }}
+          />
+        )}
+        {canScrollRight && !isLoading && (
+          <div
+            aria-hidden="true"
+            className="hidden sm:block pointer-events-none absolute inset-y-0 right-0 w-14 z-20"
+            style={{
+              background: 'linear-gradient(to left, var(--bg-canvas, #09090b), transparent)',
+            }}
+          />
+        )}
+
         {/* Left Edge Floating Arrow */}
         {canScrollLeft && !isLoading && (
           <button
             type="button"
             onClick={() => scrollByAmount('left')}
             aria-label={`Previous ${title}`}
-            className="hidden md:flex absolute left-2 top-1/2 -translate-y-1/2 z-30 w-10 h-14 items-center justify-center bg-black/85 hover:bg-[#F5C518] text-white hover:text-black border border-white/20 hover:border-[#F5C518] backdrop-blur-md opacity-0 group-hover/rail:opacity-100 transition-all duration-200 shadow-2xl"
+            className="hidden md:flex absolute left-2 top-[40%] -translate-y-1/2 z-30 w-10 h-10 rounded-full items-center justify-center bg-black/80 hover:bg-[var(--accent)] text-white hover:text-black border border-white/15 hover:border-[var(--accent)] backdrop-blur-md opacity-0 group-hover/rail:opacity-100 transition-all duration-200 shadow-2xl active:scale-95"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
         )}
 
-        {/* Scroll Container with Click-and-Drag + Trackpad Support */}
+        {/* Smooth Horizontal Snap Scroll Container */}
         <div
           ref={scrollRef}
           onScroll={updateScrollButtons}
@@ -157,27 +176,25 @@ export const PosterCarousel: React.FC<PosterCarouselProps> = ({
           onMouseUp={stopDrag}
           onMouseLeave={stopDrag}
           onClickCapture={handleClickCapture}
-          className={`flex gap-4 overflow-x-auto no-scrollbar pb-2 pt-1 -mx-4 px-4 sm:mx-0 sm:px-0 select-none ${
-            isDragging ? 'cursor-grabbing' : 'cursor-grab'
+          className={`flex gap-3.5 sm:gap-4 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-2 pt-1.5 -mx-4 px-4 sm:mx-0 sm:px-0 select-none ${
+            isDragging ? 'cursor-grabbing snap-none' : 'cursor-grab'
           }`}
         >
           {isLoading
             ? Array.from({ length: 7 }).map((_, i) => (
                 <div
                   key={`skel_${i}`}
-                  className="w-36 sm:w-44 shrink-0 bg-[#0a0a0c] border border-white/[0.08] animate-pulse"
+                  className="w-36 sm:w-44 shrink-0 snap-start space-y-2.5 animate-pulse"
                 >
-                  <div className="w-full aspect-[2/3] bg-white/[0.05]" />
-                  <div className="p-3 space-y-2">
-                    <div className="h-3.5 bg-white/[0.08] w-3/4" />
-                    <div className="h-3 bg-white/[0.05] w-1/3" />
-                  </div>
+                  <div className="w-full aspect-[2/3] rounded-2xl bg-white/[0.06]" />
+                  <div className="h-3.5 rounded bg-white/[0.07] w-3/4" />
+                  <div className="h-3 rounded bg-white/[0.04] w-1/3" />
                 </div>
               ))
             : items.map((media) => {
                 const matchInfo = matchMap?.[media.id];
                 return (
-                  <div key={`${title}_${media.id}`} className="w-36 sm:w-44 shrink-0">
+                  <div key={`${title}_${media.id}`} className="w-36 sm:w-44 shrink-0 snap-start">
                     <MediaCard
                       media={media}
                       matchPercent={matchInfo?.matchPercent}
@@ -194,7 +211,7 @@ export const PosterCarousel: React.FC<PosterCarouselProps> = ({
             type="button"
             onClick={() => scrollByAmount('right')}
             aria-label={`Next ${title}`}
-            className="hidden md:flex absolute right-2 top-1/2 -translate-y-1/2 z-30 w-10 h-14 items-center justify-center bg-black/85 hover:bg-[#F5C518] text-white hover:text-black border border-white/20 hover:border-[#F5C518] backdrop-blur-md opacity-0 group-hover/rail:opacity-100 transition-all duration-200 shadow-2xl"
+            className="hidden md:flex absolute right-2 top-[40%] -translate-y-1/2 z-30 w-10 h-10 rounded-full items-center justify-center bg-black/80 hover:bg-[var(--accent)] text-white hover:text-black border border-white/15 hover:border-[var(--accent)] backdrop-blur-md opacity-0 group-hover/rail:opacity-100 transition-all duration-200 shadow-2xl active:scale-95"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
@@ -203,3 +220,5 @@ export const PosterCarousel: React.FC<PosterCarouselProps> = ({
     </section>
   );
 };
+
+export const PosterCarousel = React.memo(PosterCarouselInner);

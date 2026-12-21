@@ -34,7 +34,11 @@ service cloud.firestore {
 
     function isValidUserProfile(data) {
       return data.keys().hasAll(['uid', 'displayName']) &&
-             data.keys().hasOnly(['uid', 'displayName', 'displayNameLower', 'handle', 'handleLower', 'photoURL', 'bannerUrl', 'bio', 'themeGradient', 'bannerGradient', 'favoriteIds', 'topFour', 'customPosters', 'createdAt', 'updatedAt']) &&
+             data.keys().hasOnly([
+               'uid', 'displayName', 'displayNameLower', 'handle', 'handleLower',
+               'photoURL', 'bannerUrl', 'bio', 'themeGradient', 'bannerGradient',
+               'favoriteIds', 'topFour', 'customPosters', 'subscription', 'createdAt', 'updatedAt'
+             ]) &&
              data.uid is string && data.uid.size() <= 128 &&
              data.displayName is string && data.displayName.size() <= 100 &&
              (!('displayNameLower' in data) || (data.displayNameLower is string && data.displayNameLower.size() <= 100)) &&
@@ -47,7 +51,8 @@ service cloud.firestore {
              (!('bannerGradient' in data) || (data.bannerGradient is string && data.bannerGradient.size() <= 100)) &&
              (!('favoriteIds' in data) || (data.favoriteIds is list && data.favoriteIds.size() <= 10)) &&
              (!('topFour' in data) || (data.topFour is list && data.topFour.size() <= 4)) &&
-             (!('customPosters' in data) || (data.customPosters is map && data.customPosters.size() <= 200));
+             (!('customPosters' in data) || (data.customPosters is map && data.customPosters.size() <= 200)) &&
+             (!('subscription' in data) || isAdmin());
     }
 
     function isValidHistoryItem(data, userId) {
@@ -82,8 +87,30 @@ service cloud.firestore {
              data.userId == request.auth.uid &&
              data.title is string && data.title.size() > 0 && data.title.size() <= 200 &&
              (!('description' in data) || (data.description is string && data.description.size() <= 1000)) &&
+             (!('isPublic' in data) || data.isPublic is bool) &&
+             (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 100)) &&
+             (!('ownerHandle' in data) || (data.ownerHandle is string && data.ownerHandle.size() <= 64)) &&
+             (!('ownerAvatar' in data) || (data.ownerAvatar is string && data.ownerAvatar.size() <= 1000)) &&
+             (!('likesCount' in data) || (data.likesCount is number && data.likesCount >= 0)) &&
+             (!('coverPosters' in data) || (data.coverPosters is list && data.coverPosters.size() <= 4)) &&
              data.isRanked is bool &&
              data.mediaIds is list && data.mediaIds.size() <= 500;
+    }
+
+    function isValidPublicList(data) {
+      return isValidCustomList(data) &&
+             data.isPublic == true;
+    }
+
+    function isValidFollowEntry(data, targetUid) {
+      return data.keys().hasAll(['targetUid', 'displayName']) &&
+             data.keys().hasOnly(['targetUid', 'displayName', 'handle', 'photoURL', 'createdAt']) &&
+             data.targetUid == targetUid &&
+             data.targetUid is string && data.targetUid.size() <= 128 &&
+             data.displayName is string && data.displayName.size() <= 100 &&
+             (!('handle' in data) || (data.handle is string && data.handle.size() <= 64)) &&
+             (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1000)) &&
+             (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 100));
     }
 
     function isValidReview(data) {
@@ -94,6 +121,12 @@ service cloud.firestore {
              data.content is string && data.content.size() > 0 && data.content.size() <= 2000 &&
              data.hasSpoilers is bool &&
              (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 10)) &&
+             (!('seasonNumber' in data) || data.seasonNumber == null || (data.seasonNumber is number && data.seasonNumber >= 0 && data.seasonNumber <= 500)) &&
+             (!('episodeNumber' in data) || data.episodeNumber == null || (data.episodeNumber is number && data.episodeNumber >= 0 && data.episodeNumber <= 5000)) &&
+             (!('episodeTitle' in data) || data.episodeTitle == null || (data.episodeTitle is string && data.episodeTitle.size() <= 300)) &&
+             (!('mediaTitle' in data) || (data.mediaTitle is string && data.mediaTitle.size() <= 300)) &&
+             (!('mediaType' in data) || data.mediaType in ['movie', 'tv']) &&
+             (!('mediaPoster' in data) || (data.mediaPoster is string && data.mediaPoster.size() <= 1000)) &&
              (!('authorAvatar' in data) || (data.authorAvatar is string && data.authorAvatar.size() <= 1000));
     }
 
@@ -155,7 +188,16 @@ service cloud.firestore {
 
     match /users/{userId} {
       allow read: if isSignedIn();
-      allow create, update: if isOwner(userId) && isValidId(userId) && isValidUserProfile(incoming()) && incoming().uid == userId;
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == userId &&
+                       (!('subscription' in incoming()) || isAdmin());
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().uid == userId &&
+                       (isAdmin() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['subscription']));
       allow delete: if isOwner(userId);
 
       match /private/{docId} {
@@ -164,11 +206,25 @@ service cloud.firestore {
 
       match /profile/{docId} {
         allow read: if isSignedIn();
-        allow create, update: if isOwner(userId) &&
-                                 isValidId(docId) &&
-                                 incoming().uid == userId &&
-                                 (!('favoriteIds' in incoming()) || (incoming().favoriteIds is list && incoming().favoriteIds.size() <= 4)) &&
-                                 (!('topFour' in incoming()) || (incoming().topFour is list && incoming().topFour.size() <= 4));
+        // Block non-admins from self-granting isPro/tier/subscription fields
+        allow create: if isOwner(userId) &&
+                         isValidId(docId) &&
+                         incoming().uid == userId &&
+                         (!('favoriteIds' in incoming()) || (incoming().favoriteIds is list && incoming().favoriteIds.size() <= 4)) &&
+                         (!('topFour' in incoming()) || (incoming().topFour is list && incoming().topFour.size() <= 4)) &&
+                         (isAdmin() || (!('isPro' in incoming()) && !('tier' in incoming()) && !('subscription' in incoming())));
+        allow update: if isOwner(userId) &&
+                         isValidId(docId) &&
+                         incoming().uid == userId &&
+                         (!('favoriteIds' in incoming()) || (incoming().favoriteIds is list && incoming().favoriteIds.size() <= 4)) &&
+                         (!('topFour' in incoming()) || (incoming().topFour is list && incoming().topFour.size() <= 4)) &&
+                         (isAdmin() || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['isPro', 'tier', 'subscription']));
+        allow delete: if isOwner(userId);
+      }
+
+      match /following/{targetUid} {
+        allow read: if isSignedIn();
+        allow create, update: if isOwner(userId) && isValidId(targetUid) && targetUid != userId && isValidFollowEntry(incoming(), targetUid);
         allow delete: if isOwner(userId);
       }
 
@@ -194,7 +250,7 @@ service cloud.firestore {
       }
 
       match /lists/{listId} {
-        allow read: if isSignedIn();
+        allow read: if isOwner(userId) || (isSignedIn() && resource.data.isPublic == true);
         allow create, update: if isOwner(userId) && isValidId(listId) && isValidCustomList(incoming());
         allow delete: if isOwner(userId);
       }
@@ -206,6 +262,21 @@ service cloud.firestore {
       }
     }
 
+    match /publicLists/{listId} {
+      allow read: if resource.data.isPublic == true;
+      allow create, update: if isSignedIn() && isValidId(listId) && isValidPublicList(incoming());
+      allow delete: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      match /likes/{likerUid} {
+        allow read: if isSignedIn();
+        allow create, update: if isSignedIn() &&
+                                 request.auth.uid == likerUid &&
+                                 isValidId(likerUid) &&
+                                 incoming().userId == likerUid;
+        allow delete: if isSignedIn() && request.auth.uid == likerUid;
+      }
+    }
+
     match /appConfig/{configId} {
       allow read: if true;
       allow create, update, delete: if isAdmin() && isValidId(configId);
@@ -214,7 +285,7 @@ service cloud.firestore {
     match /reviews/{reviewId} {
       allow read: if isSignedIn();
       allow create: if isSignedIn() && isValidId(reviewId) && isValidReview(incoming());
-      allow update: if isSignedIn() && existing().userId == request.auth.uid;
+      allow update: if isSignedIn() && existing().userId == request.auth.uid && isValidReview(incoming());
       allow delete: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
     }
 

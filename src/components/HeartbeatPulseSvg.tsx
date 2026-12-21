@@ -4,12 +4,14 @@ interface HeartbeatPulseSvgProps {
   streak: number;
   className?: string;
   showBpmLabel?: boolean;
+  accelerated?: boolean;
 }
 
 export const HeartbeatPulseSvg: React.FC<HeartbeatPulseSvgProps> = ({
   streak,
   className = 'w-6 h-6 text-[var(--accent)]',
   showBpmLabel = false,
+  accelerated = false,
 }) => {
   let bpm = streak <= 0 ? 0 : 55;
   let animDuration = 1.35;
@@ -30,6 +32,11 @@ export const HeartbeatPulseSvg: React.FC<HeartbeatPulseSvgProps> = ({
     animDuration = 1.15;
   }
 
+  if (accelerated) {
+    animDuration = 0.34;
+    isElectric = true;
+  }
+
   return (
     <div className="inline-flex items-center gap-1.5 shrink-0">
       <svg
@@ -39,12 +46,12 @@ export const HeartbeatPulseSvg: React.FC<HeartbeatPulseSvgProps> = ({
         className={`${className} ${isElectric ? 'drop-shadow-[0_0_8px_var(--accent-glow)]' : ''}`}
       >
         <g
-          className={streak > 0 ? 'ecg-animated' : ''}
+          className={streak > 0 || accelerated ? 'ecg-animated' : ''}
           style={{ '--pulse-speed': `${animDuration}s` } as React.CSSProperties}
         >
           <path
             d={
-              streak > 0
+              streak > 0 || accelerated
                 ? 'M 2 20 L 22 20 L 32 10 L 42 32 L 52 14 L 62 25 L 72 20 L 98 20'
                 : 'M 2 20 L 36 20 L 44 17 L 52 23 L 60 20 L 98 20'
             }
@@ -52,7 +59,7 @@ export const HeartbeatPulseSvg: React.FC<HeartbeatPulseSvgProps> = ({
             strokeWidth="3.2"
             strokeLinecap="round"
             strokeLinejoin="round"
-            opacity={streak > 0 ? 1 : 0.55}
+            opacity={streak > 0 || accelerated ? 1 : 0.55}
           />
         </g>
       </svg>

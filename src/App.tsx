@@ -1,6 +1,7 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AppProvider, useApp } from './context/AppContext';
+import { FlyingActionProvider } from './context/FlyingActionContext';
 import { Navbar } from './components/Navbar';
 import { DiscoverView } from './pages/DiscoverView';
 import { SearchView } from './pages/SearchView';
@@ -28,6 +29,8 @@ const AppContent: React.FC = () => {
   const theme = currentUser.themeGradient;
   const fallbackBg = `radial-gradient(ellipse 95% 58% at 50% -10%, ${theme.from || '#172554'}cc 0%, ${(theme.via || theme.from || '#312e81')}66 44%, transparent 78%), linear-gradient(180deg, ${theme.from || '#172554'}42 0%, ${theme.to || '#000000'} 64%, ${theme.bgPrimary || '#09090b'} 100%)`;
 
+  const isDiscover = currentView === 'discover';
+
   return (
     <div
       className="min-h-screen flex flex-col text-white relative selection:bg-[var(--accent)] selection:text-black transition-colors duration-300"
@@ -42,18 +45,22 @@ const AppContent: React.FC = () => {
       {/* 1.2s Animated Cinema Launch Splash (once per session) */}
       <LaunchSplash />
 
-      {/* Top Minimal Navigation Bar */}
+      {/* Elevated Floating Glass Navigation Bar */}
       <Navbar />
 
-      {/* Main Viewport Container with pt-24 top offset and pb-28 mobile clearance for floating pill */}
-      <main className="relative z-10 flex-1 min-w-0 pt-24 pb-28 md:pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full">
+      {/* Main Viewport Container — edge-to-edge top bleed on Discover for Hero Spotlight */}
+      <main
+        className={`relative z-10 flex-1 min-w-0 pb-28 md:pb-16 px-4 sm:px-6 lg:px-8 max-w-7xl mx-auto w-full ${
+          isDiscover ? 'pt-16' : 'pt-24'
+        }`}
+      >
         <AnimatePresence mode="wait">
           <motion.div
             key={currentView}
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -6 }}
-            transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+            transition={{ duration: 0.19, ease: [0.16, 1, 0.3, 1] }}
           >
             {currentView === 'discover' && <DiscoverView />}
             {currentView === 'search' && <SearchView />}
@@ -84,7 +91,9 @@ const AppContent: React.FC = () => {
 export default function App() {
   return (
     <AppProvider>
-      <AppContent />
+      <FlyingActionProvider>
+        <AppContent />
+      </FlyingActionProvider>
     </AppProvider>
   );
 }

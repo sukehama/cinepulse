@@ -245,27 +245,8 @@ export const ProfileShowcaseModal: React.FC = () => {
 
       ctx.font = '600 12px "JetBrains Mono", monospace';
       ctx.fillStyle = '#9BA1A6';
-      const metaLeft = `${item.releaseYear}${item.imdbRating ? ` · IMDb ${item.imdbRating.toFixed(1)}` : ''}`;
+      const metaLeft = `${item.releaseYear} · ${item.mediaType === 'tv' ? 'SERIES' : 'FILM'}`;
       ctx.fillText(metaLeft, x + 2, y + h + 44, w - 4);
-
-      if (item.rottenTomatoes) {
-        const leftWidth = ctx.measureText(metaLeft).width;
-        const dotX = x + 2 + leftWidth + 6;
-        if (dotX + 54 < x + w) {
-          ctx.fillText('·', dotX, y + h + 44);
-          // Vector tomato icon
-          const tx = dotX + 16;
-          const ty = y + h + 40;
-          ctx.fillStyle = item.rottenTomatoes >= 60 ? '#FA320A' : '#65A30D';
-          ctx.beginPath();
-          ctx.arc(tx, ty, 5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = '#16A34A';
-          ctx.fillRect(tx - 2.5, ty - 6.5, 5, 2.5);
-          ctx.fillStyle = '#E5E7EB';
-          ctx.fillText(`${item.rottenTomatoes}%`, tx + 8, y + h + 44);
-        }
-      }
     }
   };
 

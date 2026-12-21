@@ -190,6 +190,12 @@ export interface CustomList {
   title: string;
   description: string;
   isRanked: boolean;
+  isPublic?: boolean;
+  ownerName?: string;
+  ownerHandle?: string;
+  ownerAvatar?: string;
+  likesCount?: number;
+  coverPosters?: string[];
   mediaIds: string[];
   createdAt: string;
   updatedAt?: string;
@@ -198,6 +204,9 @@ export interface CustomList {
 export interface CommunityReview {
   id: string;
   mediaId: string;
+  mediaTitle?: string;
+  mediaType?: MediaType;
+  mediaPoster?: string;
   userId: string;
   authorName: string;
   authorHandle?: string;
@@ -207,8 +216,27 @@ export interface CommunityReview {
   content: string;
   hasSpoilers: boolean;
   seasonNumber?: number;
+  episodeNumber?: number;
+  episodeTitle?: string;
+  isPinned?: boolean;
   createdAt: string;
+  updatedAt?: string;
   likes: number;
+}
+
+export interface SubscriptionInfo {
+  status: 'active' | 'free' | 'past_due';
+  plan?: 'monthly' | 'yearly';
+  currentPeriodEnd?: string;
+  provider?: 'stripe' | 'lemonsqueezy' | 'admin';
+}
+
+export interface FollowUserSummary {
+  targetUid: string;
+  displayName: string;
+  handle: string;
+  photoURL: string;
+  createdAt: string;
 }
 
 export interface TopFourItem {
@@ -231,6 +259,7 @@ export interface UserProfile {
   bio: string;
   isPro?: boolean;
   tier?: 'free' | 'plus';
+  subscription?: SubscriptionInfo;
   streakDays?: number;
   lastLoggedDate?: string;
   streakShields?: number;
@@ -269,6 +298,7 @@ export interface PublicMemberSummary {
   bio: string;
   favoriteIds: string[];
   topFour?: TopFourItem[];
+  isPro?: boolean;
 }
 
 export interface MemberFullProfile {
@@ -278,12 +308,17 @@ export interface MemberFullProfile {
   photoURL: string;
   bannerUrl?: string;
   bio: string;
+  isPro?: boolean;
   favoriteIds: string[];
   topFour: TopFourItem[];
   recentHistory: WatchHistoryEntry[];
   allHistory: WatchHistoryEntry[];
   watchlistIds: string[];
   watchlistItems?: TopFourItem[];
+  publicLists?: CustomList[];
+  reviews?: CommunityReview[];
+  followersCount?: number;
+  followingCount?: number;
   likesCount: number;
   viewerLiked: boolean;
   stats: {

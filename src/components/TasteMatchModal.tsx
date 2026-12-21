@@ -312,7 +312,7 @@ export const TasteMatchModal: React.FC<TasteMatchModalProps> = ({
             mediaType: wItem.mediaType,
             posterUrl: m?.posterUrl || wItem.posterUrl,
             releaseYear: wItem.releaseYear || m?.releaseYear || 2024,
-            rating: m?.imdbRating ? Math.round((m.imdbRating / 2) * 10) / 10 : undefined,
+            rating: undefined,
           });
         }
       });

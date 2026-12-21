@@ -770,11 +770,7 @@ export const Wrapped2026Modal: React.FC = () => {
     const sortedRankedCandidates = Array.from(uniqueGroups.values())
       .map((group) => {
         const userScore = group.avgUserRating || group.maxUserRating || 0;
-        const catalogScore =
-          group.media && (group.media.imdbRating || group.media.rating) > 0
-            ? Math.round(((group.media.imdbRating || group.media.rating) / 2) * 10) / 10
-            : 0;
-        const displayRating = userScore > 0 ? userScore : catalogScore;
+        const displayRating = userScore > 0 ? userScore : 0;
         const isFav = favSet.has(group.mediaId) || favSet.has(group.media?.imdbId || '');
         return {
           id: group.mediaId,
@@ -855,15 +851,11 @@ export const Wrapped2026Modal: React.FC = () => {
         ) {
           continue;
         }
-        const catalogScore =
-          m && (m.imdbRating || m.rating) > 0
-            ? Math.round(((m.imdbRating || m.rating) / 2) * 10) / 10
-            : 4.5;
         rankedFavorites.push({
           id: tf.id,
           title: m?.title || tf.title,
           posterUrl: m?.posterUrl || tf.posterUrl,
-          rating: catalogScore,
+          rating: 0,
           userRated: false,
           isFav: true,
           mediaType: tf.mediaType,

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { motion } from 'motion/react';
 import {
   X,
   Settings as SettingsIcon,
@@ -205,8 +206,13 @@ export const SettingsModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/90 backdrop-blur-md animate-in fade-in duration-200">
-      <div className="relative w-full max-w-2xl max-h-[85vh] flex flex-col bg-[#0a0a0c] border border-white/[0.15] rounded-2xl shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center p-4 bg-black/85 backdrop-blur-2xl">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 14 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+        className="relative w-full max-w-2xl max-h-[85vh] flex flex-col bg-[var(--bg-elevated)]/96 border border-white/[0.14] rounded-3xl shadow-[0_32px_90px_-20px_rgba(0,0,0,0.9)] overflow-hidden"
+      >
         {/* Sticky Top Header */}
         <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-4 border-b border-white/[0.08] bg-black/70">
           <div className="flex items-center gap-3 min-w-0">
@@ -646,7 +652,7 @@ export const SettingsModal: React.FC = () => {
             </div>
           )}
         </div>
-      </div>
+      </motion.div>
     </div>
   );
 };

@@ -41,6 +41,8 @@ import {
   MemberFullProfile,
   AppGlobalConfig,
   PersonalizedRecommendation,
+  FollowUserSummary,
+  SubscriptionInfo,
 } from '../types';
 import { MEDIA_DATA } from '../data/mediaData';
 import { ACTORS_DATA } from '../data/actorsData';
@@ -300,6 +302,10 @@ interface AppContextType {
   isPulsePlusModalOpen: boolean;
   setPulsePlusModalOpen: (open: boolean) => void;
   activatePulsePlus: () => Promise<void>;
+  startPulsePlusCheckout: (
+    plan: 'monthly' | 'yearly'
+  ) => Promise<{ configured: boolean; url?: string; provider?: string; message?: string; error?: string }>;
+  requireAuth: () => boolean;
   isAdminModalOpen: boolean;
   setAdminModalOpen: (open: boolean) => void;
   isWrappedModalOpen: boolean;
@@ -405,26 +411,69 @@ interface AppContextType {
   isInWatchlist: (mediaId: string) => boolean;
   isWatched: (mediaId: string) => boolean;
 
-  // Custom Lists (Ranked & Unranked)
+  // Custom Lists & Public Lists
   customLists: CustomList[];
-  createCustomList: (title: string, description: string, isRanked: boolean) => Promise<CustomList>;
+  publicLists: CustomList[];
+  likedPublicListIds: Set<string>;
+  createCustomList: (
+    title: string,
+    description: string,
+    isRanked: boolean,
+    isPublic?: boolean
+  ) => Promise<CustomList | null>;
   deleteCustomList: (listId: string) => Promise<void>;
+  toggleListVisibility: (listId: string, isPublic: boolean) => Promise<void>;
+  toggleLikePublicList: (listId: string) => Promise<void>;
+  clonePublicList: (list: CustomList) => Promise<CustomList | null>;
   addMediaToList: (listId: string, mediaId: string) => Promise<void>;
   removeMediaFromList: (listId: string, mediaId: string) => Promise<void>;
   moveMediaInList: (listId: string, mediaId: string, direction: 'up' | 'down') => Promise<void>;
 
-  // Community Reviews
+  // Community & Episode Reviews
   communityReviews: CommunityReview[];
   getReviewsForMedia: (mediaId: string) => CommunityReview[];
-  submitReview: (mediaId: string, rating: number, content: string, hasSpoilers: boolean, seasonNumber?: number) => Promise<void>;
+  getEpisodeReviews: (mediaId: string, seasonNumber: number, episodeNumber: number) => CommunityReview[];
+  submitReview: (
+    mediaId: string,
+    rating: number,
+    content: string,
+    hasSpoilers: boolean,
+    seasonNumber?: number,
+    episodeNumber?: number,
+    episodeTitle?: string,
+    mediaHint?: { title?: string; mediaType?: MediaType; posterUrl?: string }
+  ) => Promise<void>;
+  submitEpisodeReview: (
+    media: MediaItem,
+    seasonNumber: number,
+    episodeNumber: number,
+    episodeTitle: string,
+    rating: number,
+    content: string,
+    hasSpoilers: boolean
+  ) => Promise<void>;
+  updateReview: (
+    reviewId: string,
+    updates: { content?: string; rating?: number; hasSpoilers?: boolean }
+  ) => Promise<void>;
+  deleteOwnReview: (reviewId: string) => Promise<void>;
   likeReview: (reviewId: string) => void;
 
-  // Social, Friendships, Member Profiles & Watch Party
+  // Social, Following, Friendships, Member Profiles & Watch Party
   friends: UserProfile[];
   friendships: Friendship[];
   acceptedFriends: PublicMemberSummary[];
   incomingFriendRequests: Friendship[];
   outgoingFriendRequests: Friendship[];
+  followingUids: Set<string>;
+  followingList: FollowUserSummary[];
+  isFollowing: (uid: string) => boolean;
+  toggleFollow: (target: {
+    uid: string;
+    displayName: string;
+    handle: string;
+    photoURL: string;
+  }) => Promise<void>;
   communityMembers: PublicMemberSummary[];
   searchCommunityMembers: (queryStr: string) => Promise<PublicMemberSummary[]>;
   getFriendshipWithUser: (otherUid: string) => Friendship | undefined;
@@ -445,6 +494,7 @@ interface AppContextType {
     watchlistItems: { mediaId: string; title: string; mediaType: MediaType; posterUrl: string; releaseYear: number }[];
   }>>;
   friendActivities: FriendActivity[];
+  communityActivities: FriendActivity[];
   likeActivity: (id: string) => void;
   addFriendActivity: (entry: WatchHistoryEntry) => Promise<void>;
 }
@@ -695,8 +745,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [friendships, setFriendships] = useState<Friendship[]>([]);
+  const [followingList, setFollowingList] = useState<FollowUserSummary[]>([]);
+  const [publicLists, setPublicLists] = useState<CustomList[]>([]);
+  const [likedPublicListIds, setLikedPublicListIds] = useState<Set<string>>(new Set());
   const [communityMembers, setCommunityMembers] = useState<PublicMemberSummary[]>([]);
-  const [friendActivities, setFriendActivities] = useState<FriendActivity[]>(FRIEND_ACTIVITIES);
+  const [friendActivities, setFriendActivities] = useState<FriendActivity[]>([]);
+  const [communityActivities, setCommunityActivities] = useState<FriendActivity[]>(FRIEND_ACTIVITIES);
   const [tmdbSeedBuckets, setTmdbSeedBuckets] = useState<
     Array<{ seed: MediaItem; items: MediaItem[] }>
   >([]);
@@ -728,8 +782,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const isRog =
       rawUser.email === 'rogerstold@gmail.com' ||
       firebaseUser?.email === 'rogerstold@gmail.com';
-    return isRog || Boolean(rawUser.isPro) || rawUser.tier === 'plus';
-  }, [rawUser.email, rawUser.isPro, rawUser.tier, firebaseUser?.email]);
+    const subActive = rawUser.subscription?.status === 'active';
+    return isRog || subActive || Boolean(rawUser.isPro) || rawUser.tier === 'plus';
+  }, [rawUser.email, rawUser.isPro, rawUser.tier, rawUser.subscription, firebaseUser?.email]);
 
   const pulseStreak = useMemo(
     () => computePulseStreak(watchHistory, isProMember ? 3 : 1),
@@ -752,6 +807,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [rawUser, isProMember, pulseStreak, customPosters, computedStats]);
 
   const isAdmin = firebaseUser?.email === 'rogerstold@gmail.com' || currentUser.email === 'rogerstold@gmail.com';
+
+  const requireAuth = (): boolean => {
+    if (!firebaseUser) {
+      setAuthModalOpen(true);
+      return false;
+    }
+    return true;
+  };
 
   // Listen to global appConfig (sitewide Wrapped 2026 toggle, announcement banner & deleted seed reviews)
   useEffect(() => {
@@ -922,6 +985,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               upsertMediaItems(shellItems);
             }
 
+            const subData: SubscriptionInfo | undefined =
+              data.subscription && typeof data.subscription === 'object'
+                ? {
+                    status:
+                      data.subscription.status === 'active' || data.subscription.status === 'past_due'
+                        ? data.subscription.status
+                        : 'free',
+                    plan:
+                      data.subscription.plan === 'monthly' || data.subscription.plan === 'yearly'
+                        ? data.subscription.plan
+                        : undefined,
+                    currentPeriodEnd: data.subscription.currentPeriodEnd || undefined,
+                    provider: data.subscription.provider || undefined,
+                  }
+                : undefined;
+
+            const isSubPro =
+              subData?.status === 'active' ||
+              Boolean(mainData?.isPro) ||
+              mainData?.tier === 'plus';
+
             setRawUser((prev) => ({
               ...prev,
               id: user.uid,
@@ -931,8 +1015,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               avatarUrl: data.photoURL || user.photoURL || prev.avatarUrl,
               bannerUrl: data.bannerUrl || prev.bannerUrl,
               bio: data.bio !== undefined ? data.bio : prev.bio,
-              isPro: Boolean(mainData?.isPro) || mainData?.tier === 'plus',
-              tier: mainData?.tier === 'plus' || mainData?.isPro ? 'plus' : 'free',
+              isPro: isSubPro,
+              tier: isSubPro ? 'plus' : 'free',
+              subscription: subData,
               favoriteFourIds: resolvedFavIds,
               topFour: rawTopFour,
               themeGradient: data.themeGradient
@@ -1090,6 +1175,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             title: data.title,
             description: data.description || '',
             isRanked: Boolean(data.isRanked),
+            isPublic: Boolean(data.isPublic),
+            ownerName: data.ownerName || currentUser.name,
+            ownerHandle: data.ownerHandle || currentUser.handle,
+            ownerAvatar: data.ownerAvatar || currentUser.avatarUrl,
+            likesCount: typeof data.likesCount === 'number' ? data.likesCount : 0,
+            coverPosters: Array.isArray(data.coverPosters) ? data.coverPosters : [],
             mediaIds: Array.isArray(data.mediaIds) ? data.mediaIds : [],
             createdAt: data.createdAt || new Date().toISOString().split('T')[0],
             updatedAt: data.updatedAt,
@@ -1102,7 +1193,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     );
 
-    const reviewsQuery = query(collection(db, 'reviews'), limit(100));
+    const reviewsQuery = query(collection(db, 'reviews'), limit(150));
     const unsubReviews = onSnapshot(
       reviewsQuery,
       (snapshot) => {
@@ -1112,6 +1203,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           cloudReviews.push({
             id: d.id,
             mediaId: data.mediaId,
+            mediaTitle: data.mediaTitle || undefined,
+            mediaType: data.mediaType === 'tv' ? 'tv' : data.mediaType === 'movie' ? 'movie' : undefined,
+            mediaPoster: data.mediaPoster || undefined,
             userId: data.userId,
             authorName: data.authorName,
             authorHandle: data.authorHandle,
@@ -1119,11 +1213,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               data.authorAvatar ||
               `https://ui-avatars.com/api/?name=${encodeURIComponent(data.authorName || 'User')}&background=18181b&color=F5C518`,
             isPro: Boolean(data.isPro),
-            rating: typeof data.rating === 'number' ? data.rating : 8,
+            rating: typeof data.rating === 'number' ? data.rating : 0,
             content: data.content,
             hasSpoilers: Boolean(data.hasSpoilers),
             seasonNumber: data.seasonNumber ?? undefined,
+            episodeNumber: data.episodeNumber ?? undefined,
+            episodeTitle: data.episodeTitle ?? undefined,
+            isPinned: Boolean(data.isPinned),
             createdAt: data.createdAt || new Date().toISOString().split('T')[0],
+            updatedAt: data.updatedAt || undefined,
             likes: typeof data.likes === 'number' ? data.likes : 0,
           });
         });
@@ -1212,6 +1310,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     );
 
+    // Real-time subscription listener on users/{uid}.subscription
+    const unsubUserSub = onSnapshot(
+      doc(db, 'users', firebaseUser.uid),
+      (snap) => {
+        if (!snap.exists()) return;
+        const sub = snap.data()?.subscription;
+        if (sub && typeof sub === 'object') {
+          const status =
+            sub.status === 'active' || sub.status === 'past_due' ? sub.status : 'free';
+          setRawUser((prev) => ({
+            ...prev,
+            isPro: status === 'active' || prev.email === 'rogerstold@gmail.com',
+            tier: status === 'active' || prev.email === 'rogerstold@gmail.com' ? 'plus' : 'free',
+            subscription: {
+              status,
+              plan: sub.plan === 'monthly' || sub.plan === 'yearly' ? sub.plan : undefined,
+              currentPeriodEnd: sub.currentPeriodEnd || undefined,
+              provider: sub.provider || undefined,
+            },
+          }));
+        }
+      },
+      () => {}
+    );
+
+    const followingCol = collection(db, 'users', firebaseUser.uid, 'following');
+    const unsubFollowing = onSnapshot(
+      followingCol,
+      (snapshot) => {
+        const list: FollowUserSummary[] = [];
+        snapshot.forEach((d) => {
+          const data = d.data();
+          list.push({
+            targetUid: data.targetUid || d.id,
+            displayName: data.displayName || 'Pulse Member',
+            handle: data.handle || '@member',
+            photoURL:
+              data.photoURL ||
+              `https://ui-avatars.com/api/?name=${encodeURIComponent(data.displayName || 'M')}&background=18181b&color=F5C518`,
+            createdAt: data.createdAt || '',
+          });
+        });
+        setFollowingList(list);
+      },
+      () => {}
+    );
+
     return () => {
       unsubHistory();
       unsubWatchlist();
@@ -1219,8 +1364,135 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       unsubReviews();
       unsubFriendships();
       unsubContinue();
+      unsubUserSub();
+      unsubFollowing();
     };
   }, [firebaseUser]);
+
+  // Listen to Public Lists (where isPublic == true so Firestore security rules prove compliance)
+  useEffect(() => {
+    const publicListsQuery = query(
+      collection(db, 'publicLists'),
+      where('isPublic', '==', true),
+      limit(40)
+    );
+    const unsubPublicLists = onSnapshot(
+      publicListsQuery,
+      (snapshot) => {
+        const lists: CustomList[] = [];
+        snapshot.forEach((d) => {
+          const data = d.data();
+          lists.push({
+            id: d.id,
+            userId: data.userId,
+            title: data.title || 'Untitled List',
+            description: data.description || '',
+            isRanked: Boolean(data.isRanked),
+            isPublic: true,
+            ownerName: data.ownerName || 'Pulse Member',
+            ownerHandle: data.ownerHandle || '@member',
+            ownerAvatar: data.ownerAvatar || '',
+            likesCount: typeof data.likesCount === 'number' ? data.likesCount : 0,
+            coverPosters: Array.isArray(data.coverPosters) ? data.coverPosters : [],
+            mediaIds: Array.isArray(data.mediaIds) ? data.mediaIds : [],
+            createdAt: data.createdAt || '',
+            updatedAt: data.updatedAt || '',
+          });
+        });
+        lists.sort((a, b) => (b.updatedAt || b.createdAt || '').localeCompare(a.updatedAt || a.createdAt || ''));
+        setPublicLists(lists);
+      },
+      () => {}
+    );
+    return () => unsubPublicLists();
+  }, []);
+
+  // Listen to global recent Community Activities for Discover feed (when signed in)
+  useEffect(() => {
+    if (!firebaseUser) {
+      setCommunityActivities(FRIEND_ACTIVITIES);
+      return;
+    }
+    const qAll = query(collection(db, 'activities'), limit(40));
+    const unsubAll = onSnapshot(
+      qAll,
+      (snapshot) => {
+        const items: (FriendActivity & { _sortKey: string })[] = [];
+        snapshot.forEach((d) => {
+          const data = d.data();
+          const created = data.createdAt || '';
+          items.push({
+            id: d.id,
+            friendId: data.userId,
+            friendName: data.userDisplayName || 'Pulse Member',
+            friendHandle: data.userHandle || '',
+            friendAvatar:
+              data.userPhoto ||
+              `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                data.userDisplayName || 'P'
+              )}&background=18181b&color=F5C518`,
+            mediaId: data.mediaId,
+            mediaTitle: data.mediaTitle,
+            mediaType: data.mediaType === 'series' || data.mediaType === 'tv' ? 'tv' : 'movie',
+            posterUrl: data.mediaPoster || '',
+            releaseYear: data.releaseYear || 2024,
+            rating: typeof data.rating === 'number' ? data.rating : 0,
+            review: data.review || '',
+            watchedAt: created ? created.substring(0, 10) : 'Recently',
+            likes: 0,
+            commentsCount: 0,
+            _sortKey: created,
+          });
+        });
+        items.sort((a, b) => b._sortKey.localeCompare(a._sortKey));
+        setCommunityActivities(items.map(({ _sortKey: _ignored, ...rest }) => rest));
+      },
+      () => {}
+    );
+    return () => unsubAll();
+  }, [firebaseUser]);
+
+  const followingUids = useMemo(
+    () => new Set(followingList.map((f) => f.targetUid)),
+    [followingList]
+  );
+
+  const isFollowing = (uid: string) => followingUids.has(uid);
+
+  const toggleFollow = async (target: {
+    uid: string;
+    displayName: string;
+    handle: string;
+    photoURL: string;
+  }) => {
+    if (!requireAuth() || !firebaseUser) return;
+    if (!target.uid || target.uid === firebaseUser.uid) return;
+    const safeTarget = target.uid.replace(/[^a-zA-Z0-9_.\-:]/g, '_');
+    const ref = doc(db, 'users', firebaseUser.uid, 'following', safeTarget);
+    const already = followingUids.has(target.uid);
+    if (already) {
+      setFollowingList((prev) => prev.filter((f) => f.targetUid !== target.uid));
+      try {
+        await deleteDoc(ref);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.DELETE, `users/${firebaseUser.uid}/following/${safeTarget}`);
+      }
+    } else {
+      const entry: FollowUserSummary = {
+        targetUid: target.uid,
+        displayName: target.displayName || 'Pulse Member',
+        handle: target.handle || '@member',
+        photoURL: target.photoURL || '',
+        createdAt: new Date().toISOString(),
+      };
+      setFollowingList((prev) => [entry, ...prev]);
+      try {
+        await setDoc(ref, entry);
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, `users/${firebaseUser.uid}/following/${safeTarget}`);
+      }
+    }
+  };
 
   const acceptedFriendships = useMemo(
     () => friendships.filter((f) => f.status === 'accepted'),
@@ -1378,7 +1650,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCustomLists([]);
       setContinueWatching([]);
       setFriendships([]);
+      setFollowingList([]);
       setFriendActivities([]);
+      setCommunityActivities(FRIEND_ACTIVITIES);
       setCommunityMembers([]);
     } catch (error) {
       console.error('Sign-Out failed:', error);
@@ -1658,11 +1932,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       editEntry?: WatchHistoryEntry;
     }
   ) => {
+    if (!requireAuth()) return;
     if (media && isUnreleased(media)) return;
     if (prefill?.editEntry && isTargetUnreleased(prefill.editEntry.mediaId, prefill.editEntry.mediaType)) {
       return;
     }
-    if (media) setSelectedMedia(media);
+    setSelectedMedia(media || null);
     setLogModalPrefill(prefill || null);
     setIsLogModalOpen(true);
   };
@@ -1884,6 +2159,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleWatchlist = async (mediaId: string) => {
+    if (!requireAuth()) return;
     const currentlyIn = watchlist.includes(mediaId);
     const updated = currentlyIn ? watchlist.filter((id) => id !== mediaId) : [...watchlist, mediaId];
     setWatchlist(updated);
@@ -2008,6 +2284,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     episodeNumber: number,
     episodeTitle: string
   ) => {
+    if (!requireAuth()) return;
     if (isUnreleased(media)) return;
     await logWatchEntry({
       mediaId: media.id,
@@ -2030,6 +2307,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     seasonNumber: number,
     episodeNumber: number
   ) => {
+    if (!requireAuth()) return;
     const aliases = getMediaAliases(media.id);
     const individualMatches = watchHistory.filter(
       (entry) =>
@@ -2115,6 +2393,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const markSeasonWatched = async (media: MediaItem, seasonNumber: number) => {
+    if (!requireAuth()) return;
     if (isUnreleased(media)) return;
     let seasonEps = (media.episodes || []).filter((ep) => ep.season === seasonNumber);
     if (seasonEps.length === 0) {
@@ -2186,15 +2465,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     rating: number,
     content: string,
     hasSpoilers: boolean,
-    seasonNumber?: number
+    seasonNumber?: number,
+    episodeNumber?: number,
+    episodeTitle?: string,
+    mediaHint?: { title?: string; mediaType?: MediaType; posterUrl?: string }
   ) => {
+    if (!requireAuth()) return;
     if (isTargetUnreleased(mediaId)) return;
     const rawId = `rev_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`;
     const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const matched = getMediaById(mediaId, mediaHint?.mediaType);
 
     const newReview: CommunityReview = {
       id: safeId,
       mediaId,
+      mediaTitle: mediaHint?.title || matched?.title,
+      mediaType: mediaHint?.mediaType || matched?.mediaType,
+      mediaPoster: mediaHint?.posterUrl || matched?.posterUrl,
       userId: firebaseUser?.uid || currentUser.id,
       authorName: currentUser.name,
       authorHandle: currentUser.handle,
@@ -2204,6 +2491,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       content: content.trim(),
       hasSpoilers,
       seasonNumber,
+      episodeNumber,
+      episodeTitle,
+      isPinned: Boolean(currentUser.isPro),
       createdAt: new Date().toISOString().split('T')[0],
       likes: 0,
     };
@@ -2215,6 +2505,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await setDoc(doc(db, 'reviews', safeId), {
           id: safeId,
           mediaId,
+          mediaTitle: newReview.mediaTitle || '',
+          mediaType: newReview.mediaType || 'movie',
+          mediaPoster: newReview.mediaPoster || '',
           userId: firebaseUser.uid,
           authorName: currentUser.name,
           authorHandle: currentUser.handle,
@@ -2224,6 +2517,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           content: content.trim(),
           hasSpoilers,
           seasonNumber: seasonNumber ?? null,
+          episodeNumber: episodeNumber ?? null,
+          episodeTitle: episodeTitle ?? null,
+          isPinned: Boolean(currentUser.isPro),
           createdAt: newReview.createdAt,
           likes: 0,
         });
@@ -2233,16 +2529,103 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const getReviewsForMedia = (mediaId: string) =>
-    communityReviews.filter((r) => r.mediaId === mediaId);
+  const submitEpisodeReview = async (
+    media: MediaItem,
+    seasonNumber: number,
+    episodeNumber: number,
+    episodeTitle: string,
+    rating: number,
+    content: string,
+    hasSpoilers: boolean
+  ) => {
+    await submitReview(
+      media.id,
+      rating,
+      content,
+      hasSpoilers,
+      seasonNumber,
+      episodeNumber,
+      episodeTitle,
+      { title: media.title, mediaType: 'tv', posterUrl: media.posterUrl }
+    );
+  };
+
+  const updateReview = async (
+    reviewId: string,
+    updates: { content?: string; rating?: number; hasSpoilers?: boolean }
+  ) => {
+    if (!requireAuth() || !firebaseUser) return;
+    const existing = communityReviews.find((r) => r.id === reviewId);
+    if (!existing || existing.userId !== firebaseUser.uid) return;
+    const nextUpdatedAt = new Date().toISOString();
+    const merged: CommunityReview = {
+      ...existing,
+      ...(updates.content !== undefined ? { content: updates.content.trim() } : {}),
+      ...(updates.rating !== undefined ? { rating: updates.rating } : {}),
+      ...(updates.hasSpoilers !== undefined ? { hasSpoilers: updates.hasSpoilers } : {}),
+      updatedAt: nextUpdatedAt,
+    };
+    setCommunityReviews((prev) => prev.map((r) => (r.id === reviewId ? merged : r)));
+    try {
+      await setDoc(
+        doc(db, 'reviews', reviewId),
+        {
+          id: merged.id,
+          mediaId: merged.mediaId,
+          userId: firebaseUser.uid,
+          authorName: merged.authorName,
+          content: merged.content,
+          hasSpoilers: merged.hasSpoilers,
+          rating: merged.rating,
+          updatedAt: nextUpdatedAt,
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `reviews/${reviewId}`);
+    }
+  };
+
+  const deleteOwnReview = async (reviewId: string) => {
+    if (!requireAuth() || !firebaseUser) return;
+    const existing = communityReviews.find((r) => r.id === reviewId);
+    if (!existing || (existing.userId !== firebaseUser.uid && !isAdmin)) return;
+    setCommunityReviews((prev) => prev.filter((r) => r.id !== reviewId));
+    try {
+      await deleteDoc(doc(db, 'reviews', reviewId));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `reviews/${reviewId}`);
+    }
+  };
+
+  const getReviewsForMedia = (mediaId: string) => {
+    const aliases = getMediaAliases(mediaId);
+    return communityReviews.filter((r) => aliases.has(r.mediaId) && !r.episodeNumber);
+  };
+
+  const getEpisodeReviews = (
+    mediaId: string,
+    seasonNumber: number,
+    episodeNumber: number
+  ) => {
+    const aliases = getMediaAliases(mediaId);
+    return communityReviews.filter(
+      (r) =>
+        aliases.has(r.mediaId) &&
+        r.seasonNumber === seasonNumber &&
+        r.episodeNumber === episodeNumber
+    );
+  };
 
   const likeReview = (reviewId: string) => {
+    if (!requireAuth()) return;
     setCommunityReviews((prev) =>
       prev.map((r) => (r.id === reviewId ? { ...r, likes: r.likes + 1 } : r))
     );
   };
 
   const logWatchEntry = async (entry: Omit<WatchHistoryEntry, 'id'>) => {
+    if (!requireAuth()) return;
     if (isTargetUnreleased(entry.mediaId, entry.mediaType, { releaseYear: entry.releaseYear })) {
       return;
     }
@@ -2305,6 +2688,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateWatchEntry = async (id: string, updates: Partial<WatchHistoryEntry>) => {
+    if (!requireAuth()) return;
     const existing = watchHistory.find((item) => item.id === id);
     if (existing && isTargetUnreleased(existing.mediaId, existing.mediaType, { releaseYear: existing.releaseYear })) {
       return;
@@ -2339,6 +2723,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteWatchEntry = async (id: string) => {
+    if (!requireAuth()) return;
     setWatchHistory((prev) => prev.filter((item) => item.id !== id));
     if (firebaseUser) {
       try {
@@ -2349,39 +2734,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  // Custom Lists CRUD
+  // Helper to resolve cover posters for a list
+  const computeListCoverPosters = (mediaIds: string[]): string[] => {
+    const out: string[] = [];
+    for (const id of mediaIds) {
+      const m = getMediaById(id);
+      if (m?.posterUrl) out.push(m.posterUrl);
+      if (out.length >= 4) break;
+    }
+    return out;
+  };
+
+  // Custom & Public Lists CRUD
   const createCustomList = async (
     title: string,
     description: string,
-    isRanked: boolean
-  ): Promise<CustomList> => {
+    isRanked: boolean,
+    isPublic: boolean = false
+  ): Promise<CustomList | null> => {
+    if (!requireAuth()) return null;
     const rawId = `list_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
     const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const nowIso = new Date().toISOString();
     const newList: CustomList = {
       id: safeId,
       userId: firebaseUser?.uid || currentUser.id,
       title: title.trim(),
       description: description.trim(),
       isRanked,
+      isPublic: Boolean(isPublic),
+      ownerName: currentUser.name,
+      ownerHandle: currentUser.handle,
+      ownerAvatar: currentUser.avatarUrl,
+      likesCount: 0,
+      coverPosters: [],
       mediaIds: [],
-      createdAt: new Date().toISOString().split('T')[0],
-      updatedAt: new Date().toISOString(),
+      createdAt: nowIso.split('T')[0],
+      updatedAt: nowIso,
     };
 
     setCustomLists((prev) => [newList, ...prev]);
 
     if (firebaseUser) {
+      const payload = {
+        id: safeId,
+        userId: firebaseUser.uid,
+        title: newList.title,
+        description: newList.description,
+        isRanked: newList.isRanked,
+        isPublic: Boolean(isPublic),
+        ownerName: currentUser.name,
+        ownerHandle: currentUser.handle,
+        ownerAvatar: currentUser.avatarUrl,
+        likesCount: 0,
+        coverPosters: [],
+        mediaIds: [],
+        createdAt: newList.createdAt,
+        updatedAt: newList.updatedAt,
+      };
       try {
-        await setDoc(doc(db, 'users', firebaseUser.uid, 'lists', safeId), {
-          id: safeId,
-          userId: firebaseUser.uid,
-          title: newList.title,
-          description: newList.description,
-          isRanked: newList.isRanked,
-          mediaIds: [],
-          createdAt: newList.createdAt,
-          updatedAt: newList.updatedAt,
-        });
+        await setDoc(doc(db, 'users', firebaseUser.uid, 'lists', safeId), payload);
+        if (isPublic) {
+          await setDoc(doc(db, 'publicLists', safeId), payload);
+        }
       } catch (err) {
         handleFirestoreError(err, OperationType.CREATE, `users/${firebaseUser.uid}/lists/${safeId}`);
       }
@@ -2391,10 +2806,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteCustomList = async (listId: string) => {
+    if (!requireAuth()) return;
     setCustomLists((prev) => prev.filter((l) => l.id !== listId));
+    setPublicLists((prev) => prev.filter((l) => l.id !== listId));
     if (firebaseUser) {
       try {
-        await deleteDoc(doc(db, 'users', firebaseUser.uid, 'lists', listId));
+        await Promise.all([
+          deleteDoc(doc(db, 'users', firebaseUser.uid, 'lists', listId)),
+          deleteDoc(doc(db, 'publicLists', listId)).catch(() => {}),
+        ]);
       } catch (err) {
         handleFirestoreError(err, OperationType.DELETE, `users/${firebaseUser.uid}/lists/${listId}`);
       }
@@ -2403,27 +2823,108 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const persistListUpdate = async (updatedList: CustomList) => {
     if (!firebaseUser) return;
+    const coverPosters = computeListCoverPosters(updatedList.mediaIds);
+    const payload = {
+      id: updatedList.id,
+      userId: firebaseUser.uid,
+      title: updatedList.title,
+      description: updatedList.description,
+      isRanked: updatedList.isRanked,
+      isPublic: Boolean(updatedList.isPublic),
+      ownerName: currentUser.name,
+      ownerHandle: currentUser.handle,
+      ownerAvatar: currentUser.avatarUrl,
+      likesCount: typeof updatedList.likesCount === 'number' ? updatedList.likesCount : 0,
+      coverPosters,
+      mediaIds: updatedList.mediaIds,
+      createdAt: updatedList.createdAt,
+      updatedAt: new Date().toISOString(),
+    };
     try {
-      await setDoc(
-        doc(db, 'users', firebaseUser.uid, 'lists', updatedList.id),
-        {
-          id: updatedList.id,
-          userId: firebaseUser.uid,
-          title: updatedList.title,
-          description: updatedList.description,
-          isRanked: updatedList.isRanked,
-          mediaIds: updatedList.mediaIds,
-          createdAt: updatedList.createdAt,
-          updatedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      );
+      await setDoc(doc(db, 'users', firebaseUser.uid, 'lists', updatedList.id), payload, { merge: true });
+      if (updatedList.isPublic) {
+        await setDoc(doc(db, 'publicLists', updatedList.id), payload, { merge: true });
+      } else {
+        await deleteDoc(doc(db, 'publicLists', updatedList.id)).catch(() => {});
+      }
     } catch (err) {
       handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}/lists/${updatedList.id}`);
     }
   };
 
+  const toggleListVisibility = async (listId: string, isPublic: boolean) => {
+    if (!requireAuth()) return;
+    let target: CustomList | undefined;
+    setCustomLists((prev) =>
+      prev.map((l) => {
+        if (l.id !== listId) return l;
+        target = { ...l, isPublic, updatedAt: new Date().toISOString() };
+        return target;
+      })
+    );
+    if (target) await persistListUpdate(target);
+  };
+
+  const toggleLikePublicList = async (listId: string) => {
+    if (!requireAuth() || !firebaseUser) return;
+    const alreadyLiked = likedPublicListIds.has(listId);
+    setLikedPublicListIds((prev) => {
+      const next = new Set(prev);
+      if (alreadyLiked) next.delete(listId);
+      else next.add(listId);
+      return next;
+    });
+    setPublicLists((prev) =>
+      prev.map((l) =>
+        l.id === listId
+          ? { ...l, likesCount: Math.max(0, (l.likesCount || 0) + (alreadyLiked ? -1 : 1)) }
+          : l
+      )
+    );
+    const likeRef = doc(db, 'publicLists', listId, 'likes', firebaseUser.uid);
+    try {
+      if (alreadyLiked) {
+        await deleteDoc(likeRef);
+      } else {
+        await setDoc(likeRef, { userId: firebaseUser.uid, createdAt: new Date().toISOString() });
+      }
+    } catch {
+      // ignore optimistic sync failure gracefully
+    }
+  };
+
+  const clonePublicList = async (list: CustomList): Promise<CustomList | null> => {
+    if (!requireAuth() || !firebaseUser) return null;
+    const rawId = `list_${Date.now()}_${Math.random().toString(36).substring(2, 6)}`;
+    const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, '_');
+    const nowIso = new Date().toISOString();
+    const cloned: CustomList = {
+      id: safeId,
+      userId: firebaseUser.uid,
+      title: `${list.title} (Copy)`.slice(0, 180),
+      description: list.description || `Curated originally by ${list.ownerName || 'a Pulse member'}.`,
+      isRanked: list.isRanked,
+      isPublic: false,
+      ownerName: currentUser.name,
+      ownerHandle: currentUser.handle,
+      ownerAvatar: currentUser.avatarUrl,
+      likesCount: 0,
+      coverPosters: list.coverPosters || computeListCoverPosters(list.mediaIds),
+      mediaIds: [...list.mediaIds],
+      createdAt: nowIso.split('T')[0],
+      updatedAt: nowIso,
+    };
+    setCustomLists((prev) => [cloned, ...prev]);
+    try {
+      await setDoc(doc(db, 'users', firebaseUser.uid, 'lists', safeId), cloned);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `users/${firebaseUser.uid}/lists/${safeId}`);
+    }
+    return cloned;
+  };
+
   const addMediaToList = async (listId: string, mediaId: string) => {
+    if (!requireAuth()) return;
     let target: CustomList | undefined;
     setCustomLists((prev) =>
       prev.map((l) => {
@@ -2440,6 +2941,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const removeMediaFromList = async (listId: string, mediaId: string) => {
+    if (!requireAuth()) return;
     let target: CustomList | undefined;
     setCustomLists((prev) =>
       prev.map((l) => {
@@ -2456,6 +2958,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const moveMediaInList = async (listId: string, mediaId: string, direction: 'up' | 'down') => {
+    if (!requireAuth()) return;
     let target: CustomList | undefined;
     setCustomLists((prev) =>
       prev.map((l) => {
@@ -2572,12 +3075,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const fetchUserFullProfile = async (uid: string): Promise<MemberFullProfile | null> => {
     if (!uid) return null;
     try {
-      const [userSnap, profileMainSnap, historySnap, watchlistSnap, likesSnap] = await Promise.all([
+      const [
+        userSnap,
+        profileMainSnap,
+        historySnap,
+        watchlistSnap,
+        likesSnap,
+        followingSnap,
+        pubListsSnap,
+        reviewsSnap,
+      ] = await Promise.all([
         getDoc(doc(db, 'users', uid)),
         getDoc(doc(db, 'users', uid, 'profile', 'main')).catch(() => null),
-        getDocs(query(collection(db, 'users', uid, 'history'), limit(150))).catch(() => null),
+        getDocs(query(collection(db, 'users', uid, 'history'), limit(250))).catch(() => null),
         getDocs(query(collection(db, 'users', uid, 'watchlist'), limit(150))).catch(() => null),
         getDocs(query(collection(db, 'users', uid, 'likes'), limit(200))).catch(() => null),
+        getCountFromServer(collection(db, 'users', uid, 'following')).catch(() => null),
+        getDocs(
+          query(
+            collection(db, 'publicLists'),
+            where('isPublic', '==', true),
+            where('userId', '==', uid),
+            limit(20)
+          )
+        ).catch(() => null),
+        getDocs(query(collection(db, 'reviews'), where('userId', '==', uid), limit(30))).catch(
+          () => null
+        ),
       ]);
 
       const uData = userSnap.exists() ? userSnap.data() : {};
@@ -2668,6 +3192,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       });
 
+      const memberPublicLists: CustomList[] = [];
+      pubListsSnap?.forEach((d) => {
+        const data = d.data();
+        memberPublicLists.push({
+          id: d.id,
+          userId: data.userId,
+          title: data.title || 'Untitled List',
+          description: data.description || '',
+          isRanked: Boolean(data.isRanked),
+          isPublic: true,
+          ownerName: data.ownerName || displayName,
+          ownerHandle: data.ownerHandle || handle,
+          ownerAvatar: data.ownerAvatar || photoURL,
+          likesCount: typeof data.likesCount === 'number' ? data.likesCount : 0,
+          coverPosters: Array.isArray(data.coverPosters) ? data.coverPosters : [],
+          mediaIds: Array.isArray(data.mediaIds) ? data.mediaIds : [],
+          createdAt: data.createdAt || '',
+          updatedAt: data.updatedAt || '',
+        });
+      });
+
+      const memberReviews: CommunityReview[] = [];
+      reviewsSnap?.forEach((d) => {
+        const data = d.data();
+        memberReviews.push({
+          id: d.id,
+          mediaId: data.mediaId,
+          mediaTitle: data.mediaTitle || undefined,
+          mediaType: data.mediaType === 'tv' ? 'tv' : 'movie',
+          mediaPoster: data.mediaPoster || undefined,
+          userId: data.userId,
+          authorName: data.authorName || displayName,
+          authorHandle: data.authorHandle || handle,
+          authorAvatar: data.authorAvatar || photoURL,
+          isPro: Boolean(data.isPro),
+          rating: typeof data.rating === 'number' ? data.rating : 0,
+          content: data.content || '',
+          hasSpoilers: Boolean(data.hasSpoilers),
+          seasonNumber: data.seasonNumber ?? undefined,
+          episodeNumber: data.episodeNumber ?? undefined,
+          episodeTitle: data.episodeTitle ?? undefined,
+          createdAt: data.createdAt || '',
+          likes: typeof data.likes === 'number' ? data.likes : 0,
+        });
+      });
+      memberReviews.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+
       let likesCount = 0;
       let viewerLiked = false;
       likesSnap?.forEach((d) => {
@@ -2675,19 +3246,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (firebaseUser && d.id === firebaseUser.uid) viewerLiked = true;
       });
 
+      const cleanedBio = String(uData.bio || 'Pulse member').replace(/on CinePulse/gi, 'on Pulse');
+      const isMemberPro =
+        Boolean(mData?.isPro) ||
+        mData?.tier === 'plus' ||
+        uData.subscription?.status === 'active';
+
       return {
         uid,
         displayName,
         handle,
         photoURL,
         bannerUrl: uData.bannerUrl || undefined,
-        bio: uData.bio || 'Pulse member',
+        bio: cleanedBio,
+        isPro: isMemberPro,
         favoriteIds: favIds,
         topFour: resolvedTopFour,
-        recentHistory: allHistory.slice(0, 10),
+        recentHistory: allHistory.slice(0, 12),
         allHistory,
         watchlistIds,
         watchlistItems,
+        publicLists: memberPublicLists,
+        reviews: memberReviews,
+        followingCount: followingSnap?.data().count || 0,
+        followersCount: likesCount,
         likesCount,
         viewerLiked,
         stats: computeUserStats(allHistory, mediaList),
@@ -2948,31 +3530,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  const startPulsePlusCheckout = async (
+    plan: 'monthly' | 'yearly'
+  ): Promise<{ configured: boolean; url?: string; provider?: string; message?: string; error?: string }> => {
+    if (!requireAuth() || !firebaseUser) {
+      return { configured: false, error: 'Please sign in first to upgrade.' };
+    }
+    try {
+      const res = await fetch('/api/create-checkout-session', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          plan,
+          userId: firebaseUser.uid,
+          email: firebaseUser.email || '',
+        }),
+      });
+      const data = await res.json();
+      return data;
+    } catch {
+      return {
+        configured: false,
+        message: 'Checkout not configured yet',
+      };
+    }
+  };
+
+  // Strict server-gated: free instant-unlock removed for non-admin accounts
   const activatePulsePlus = async () => {
+    if (!requireAuth() || !firebaseUser) return;
+    if (firebaseUser.email !== 'rogerstold@gmail.com') {
+      return;
+    }
     setRawUser((prev) => ({
       ...prev,
       isPro: true,
       tier: 'plus',
       streakShields: 3,
+      subscription: { status: 'active', plan: 'yearly', provider: 'admin' },
     }));
-    if (firebaseUser) {
-      const nowIso = new Date().toISOString();
-      try {
-        await setDoc(
-          doc(db, 'users', firebaseUser.uid, 'profile', 'main'),
-          {
-            uid: firebaseUser.uid,
-            isPro: true,
-            tier: 'plus',
-            streakShields: 3,
-            updatedAt: nowIso,
-          },
-          { merge: true }
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `users/${firebaseUser.uid}/profile/main`);
-      }
-    }
   };
 
   const toTopFourItem = (media: MediaItem): TopFourItem => ({
@@ -3032,6 +3628,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const saveFavoriteFour = async (favoriteIds: string[]) => {
+    if (!requireAuth()) return;
     const cleanIds = Array.from(new Set(favoriteIds)).slice(0, 4);
     const topFour = buildTopFourPayload(cleanIds);
     setRawUser((prev) => ({ ...prev, favoriteFourIds: cleanIds, topFour }));
@@ -3039,6 +3636,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const saveTopFourSlots = async (items: MediaItem[]) => {
+    if (!requireAuth()) return;
     const deduped: MediaItem[] = [];
     const seen = new Set<string>();
     for (const item of items) {
@@ -3055,6 +3653,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateTopFourSlot = async (slotIndex: number, media: MediaItem | null) => {
+    if (!requireAuth()) return;
     const currentTopFour: TopFourItem[] =
       rawUser.topFour && rawUser.topFour.length > 0
         ? [...rawUser.topFour]
@@ -3092,6 +3691,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const toggleFavoriteFour = async (mediaId: string) => {
+    if (!requireAuth()) return;
     const current = rawUser.favoriteFourIds || [];
     let nextFavorites: string[];
     if (current.includes(mediaId)) {
@@ -4387,6 +4987,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isPulsePlusModalOpen,
         setPulsePlusModalOpen,
         activatePulsePlus,
+        startPulsePlusCheckout,
+        requireAuth,
         isAdminModalOpen,
         setAdminModalOpen,
         isWrappedModalOpen,
@@ -4452,20 +5054,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isInWatchlist,
         isWatched,
         customLists,
+        publicLists,
+        likedPublicListIds,
         createCustomList,
         deleteCustomList,
+        toggleListVisibility,
+        toggleLikePublicList,
+        clonePublicList,
         addMediaToList,
         removeMediaFromList,
         moveMediaInList,
         communityReviews,
         getReviewsForMedia,
+        getEpisodeReviews,
         submitReview,
+        submitEpisodeReview,
+        updateReview,
+        deleteOwnReview,
         likeReview,
         friends: MOCK_FRIENDS,
         friendships,
         acceptedFriends,
         incomingFriendRequests,
         outgoingFriendRequests,
+        followingUids,
+        followingList,
+        isFollowing,
+        toggleFollow,
         communityMembers,
         searchCommunityMembers,
         getFriendshipWithUser,
@@ -4483,6 +5098,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         toggleProfileLike,
         fetchFriendWatchData,
         friendActivities,
+        communityActivities,
         likeActivity,
         addFriendActivity,
       }}

@@ -4,7 +4,6 @@ import {
   Star,
   Calendar,
   Check,
-  ChevronDown,
   ChevronRight,
   ChevronLeft,
   Sparkles,
@@ -14,8 +13,11 @@ import {
   Plus,
   Bell,
   Bookmark,
+  Search,
 } from 'lucide-react';
+import { motion } from 'motion/react';
 import { useApp } from '../context/AppContext';
+import { useFlyingAction } from '../context/FlyingActionContext';
 import { MediaItem } from '../types';
 import { isUnreleased, formatReleaseStatus } from '../lib/mediaStatus';
 
@@ -56,10 +58,15 @@ export const LogWatchModal: React.FC = () => {
     resolvePosterUrl,
     toggleWatchlist,
     isInWatchlist,
+    searchUniversalCatalog,
+    isSearchingLive,
   } = useApp();
+  const { triggerFlyTo } = useFlyingAction();
 
   const [activeMedia, setActiveMedia] = useState<MediaItem | null>(selectedMedia);
-  const [step, setStep] = useState<1 | 2>(1);
+  const [step, setStep] = useState<0 | 1 | 2>(selectedMedia ? 1 : 0);
+  const [pickerQuery, setPickerQuery] = useState('');
+  const [pickerResults, setPickerResults] = useState<MediaItem[]>([]);
   const [stepDirection, setStepDirection] = useState<'forward' | 'back'>('forward');
 
   // Step 1: Pure rating (0.5 - 5.0) + short note
@@ -86,14 +93,38 @@ export const LogWatchModal: React.FC = () => {
   useEffect(() => {
     if (!isLogModalOpen) return;
 
-    setStep(1);
     setStepDirection('forward');
     setHoverRating(null);
     setIsDraggingStars(false);
     setPoppedStar(null);
+    setPickerQuery('');
+    setPickerResults([]);
 
-    const baseMedia = selectedMedia || mediaList[0] || null;
+    // NEVER silently default to mediaList[0] (fixes the Dune bug)
+    const editMedia = editingEntry
+      ? mediaList.find((m) => m.id === editingEntry.mediaId) || {
+          id: editingEntry.mediaId,
+          tmdbId: 0,
+          title: editingEntry.mediaTitle,
+          mediaType: editingEntry.mediaType,
+          releaseYear: editingEntry.releaseYear || 2024,
+          runtimeMinutes: editingEntry.mediaType === 'tv' ? 45 : 120,
+          genres: [],
+          director: '',
+          overview: '',
+          posterUrl: editingEntry.posterUrl,
+          backdropUrl: '',
+          rating: 0,
+          voteCount: 0,
+          trailerYoutubeId: '',
+          streamingPlatforms: [],
+          cast: [],
+        }
+      : null;
+
+    const baseMedia = selectedMedia || editMedia || null;
     setActiveMedia(baseMedia);
+    setStep(baseMedia ? 1 : 0);
 
     if (editingEntry) {
       const normalized =
@@ -143,8 +174,23 @@ export const LogWatchModal: React.FC = () => {
     }
   }, [isLogModalOpen, selectedMedia?.id, logModalPrefill]);
 
+  // Debounced live title search for Step 0 picker
+  useEffect(() => {
+    if (!isLogModalOpen || step !== 0) return;
+    const trimmed = pickerQuery.trim();
+    if (!trimmed) {
+      setPickerResults(mediaList.filter((m) => !isUnreleased(m)).slice(0, 12));
+      return;
+    }
+    const timer = window.setTimeout(async () => {
+      const live = await searchUniversalCatalog(trimmed);
+      setPickerResults(live.filter((m) => !isUnreleased(m)).slice(0, 16));
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [isLogModalOpen, step, pickerQuery, mediaList]);
+
   const currentItem = useMemo(() => {
-    const base = activeMedia || selectedMedia || mediaList[0] || null;
+    const base = activeMedia || selectedMedia || null;
     if (!base) return null;
     return mediaList.find((m) => m.id === base.id) || base;
   }, [activeMedia, selectedMedia, mediaList]);
@@ -157,7 +203,94 @@ export const LogWatchModal: React.FC = () => {
     }
   }, [isLogModalOpen, currentItem?.id, currentItem?.mediaType, seasonNumber]);
 
-  if (!isLogModalOpen || !currentItem) return null;
+  if (!isLogModalOpen) return null;
+
+  // STEP 0 — SEARCH & PICK A TITLE (When opened from Diary with no title selected)
+  if (!currentItem || step === 0) {
+    return (
+      <div
+        className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/85 backdrop-blur-2xl"
+        onClick={closeLogModal}
+      >
+        <motion.div
+          initial={{ opacity: 0, scale: 0.96, y: 18 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+          onClick={(e) => e.stopPropagation()}
+          className="film-grain relative w-full sm:max-w-lg max-h-[88vh] flex flex-col bg-[var(--bg-elevated)]/98 border-t sm:border border-white/[0.14] rounded-t-3xl sm:rounded-3xl shadow-[0_32px_90px_-20px_rgba(0,0,0,0.92)] overflow-hidden"
+        >
+          <div className="shrink-0 flex items-center justify-between gap-3 px-5 py-4 border-b border-white/[0.08] bg-black/60">
+            <div>
+              <h3 className="text-base font-black text-white">Log a Film or Series</h3>
+              <p className="text-xs text-[#9BA1A6]">Search and pick the exact title to log</p>
+            </div>
+            <button
+              type="button"
+              onClick={closeLogModal}
+              className="w-9 h-9 rounded-full bg-white/[0.06] hover:bg-[var(--accent)] hover:text-black border border-white/[0.15] text-white flex items-center justify-center transition-colors shrink-0"
+              aria-label="Close log modal"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="p-4 border-b border-white/[0.06]">
+            <div className="relative">
+              <Search className="w-4 h-4 text-[#9BA1A6] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <input
+                type="text"
+                autoFocus
+                value={pickerQuery}
+                onChange={(e) => setPickerQuery(e.target.value)}
+                placeholder="Search movies or TV shows..."
+                className="w-full h-11 pl-10 pr-4 rounded-xl bg-black border border-white/[0.14] text-sm text-white placeholder:text-[#9BA1A6]/60 focus:outline-none focus:border-[var(--accent)]"
+              />
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-4 space-y-2 no-scrollbar">
+            {isSearchingLive && (
+              <p className="text-xs text-[#9BA1A6] text-center py-2">Searching catalog...</p>
+            )}
+            {pickerResults.length === 0 && !isSearchingLive ? (
+              <p className="text-xs text-[#9BA1A6] text-center py-10">
+                No released matches found for &ldquo;{pickerQuery}&rdquo;.
+              </p>
+            ) : (
+              pickerResults.map((item) => (
+                <button
+                  key={`${item.mediaType}_${item.id}`}
+                  type="button"
+                  onClick={() => {
+                    setActiveMedia(item);
+                    setSeasonNumber(1);
+                    setEpisodeNumber(1);
+                    setStepDirection('forward');
+                    setStep(1);
+                  }}
+                  className="w-full p-2.5 rounded-2xl bg-black/50 hover:bg-white/[0.06] border border-white/[0.07] hover:border-[var(--accent)]/50 flex items-center gap-3 text-left transition-all active:scale-[0.99]"
+                >
+                  <img
+                    src={resolvePosterUrl(item.id, item.posterUrl, item)}
+                    alt={item.title}
+                    referrerPolicy="no-referrer"
+                    className="w-10 h-14 rounded-lg object-cover bg-neutral-900 border border-white/10 shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <h4 className="text-sm font-bold text-white truncate">{item.title}</h4>
+                    <p className="text-xs font-mono text-[#9BA1A6]">
+                      {item.releaseYear} · {item.mediaType === 'tv' ? 'Series' : 'Film'}
+                    </p>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#9BA1A6] shrink-0" />
+                </button>
+              ))
+            )}
+          </div>
+        </motion.div>
+      </div>
+    );
+  }
 
   const isCurrentUnreleased = isUnreleased(currentItem);
   const inWatchlist = isInWatchlist(currentItem.id);
@@ -259,7 +392,7 @@ export const LogWatchModal: React.FC = () => {
     return { watchedAt: todayStr, undated: false };
   };
 
-  const handleSaveWatch = async () => {
+  const handleSaveWatch = async (sourceEl?: HTMLElement | null) => {
     const { watchedAt, undated } = resolveFinalDate();
 
     if (editingEntry && !editingEntry.isSeasonReview) {
@@ -273,6 +406,9 @@ export const LogWatchModal: React.FC = () => {
         episodeTitle: isTv ? resolvedEpisodeTitle : undefined,
       });
     } else {
+      triggerFlyTo('diary', sourceEl, {
+        posterUrl: resolvePosterUrl(currentItem.id, currentItem.posterUrl, currentItem),
+      });
       await logWatchEntry({
         mediaId: currentItem.id,
         mediaTitle: currentItem.title,
@@ -296,8 +432,13 @@ export const LogWatchModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/85 backdrop-blur-md animate-in fade-in duration-150">
-      <div className="film-grain relative w-full sm:max-w-md max-h-[88vh] flex flex-col bg-[#0a0a0c] border-t sm:border border-white/[0.15] rounded-t-3xl sm:rounded-2xl shadow-2xl overflow-hidden">
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/85 backdrop-blur-2xl">
+      <motion.div
+        initial={{ opacity: 0, scale: 0.96, y: 18 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        transition={{ type: 'spring', stiffness: 400, damping: 32 }}
+        className="film-grain relative w-full sm:max-w-md max-h-[88vh] flex flex-col bg-[var(--bg-elevated)]/96 border-t sm:border border-white/[0.14] rounded-t-3xl sm:rounded-3xl shadow-[0_32px_90px_-20px_rgba(0,0,0,0.9)] overflow-hidden"
+      >
         {/* Mobile Drag Handle */}
         <div className="w-10 h-1 bg-white/20 rounded-full mx-auto mt-2.5 sm:hidden shrink-0" />
 
@@ -393,30 +534,16 @@ export const LogWatchModal: React.FC = () => {
             }`}
           >
             <div className="flex-1 overflow-y-auto p-5 space-y-5 no-scrollbar">
-              {/* Generic Diary Fallback Selector Only When Opened Without Title */}
-              {!selectedMedia && !editingEntry && mediaList.length > 0 && (
-                <div className="relative">
-                  <select
-                    value={currentItem.id}
-                    onChange={(e) => {
-                      const found = mediaList.find((m) => m.id === e.target.value);
-                      if (found) {
-                        setActiveMedia(found);
-                        setSeasonNumber(1);
-                        setEpisodeNumber(1);
-                      }
-                    }}
-                    aria-label="Choose title"
-                    className="appearance-none w-full pl-3.5 pr-9 py-2.5 bg-black border border-white/[0.15] rounded-xl text-white text-xs font-semibold focus:outline-none focus:border-[#F5C518] cursor-pointer"
-                  >
-                    {mediaList.map((m) => (
-                      <option key={m.id} value={m.id} className="bg-[#0a0a0c] text-white">
-                        {m.title} ({m.releaseYear})
-                      </option>
-                    ))}
-                  </select>
-                  <ChevronDown className="w-4 h-4 text-[#9BA1A6] pointer-events-none absolute right-3 top-1/2 -translate-y-1/2" />
-                </div>
+              {/* Option to pick a different title when opened from Diary */}
+              {!selectedMedia && !editingEntry && (
+                <button
+                  type="button"
+                  onClick={() => setStep(0)}
+                  className="w-full px-3.5 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] text-xs font-semibold text-[#9BA1A6] hover:text-white flex items-center justify-between transition-colors"
+                >
+                  <span>Change title</span>
+                  <Search className="w-3.5 h-3.5 text-[var(--accent)]" />
+                </button>
               )}
 
               {/* Tactile Stepper Rating Sheet (- 4.5 ★ +) */}
@@ -780,8 +907,8 @@ export const LogWatchModal: React.FC = () => {
 
               <button
                 type="button"
-                onClick={handleSaveWatch}
-                className="flex-1 h-11 px-5 rounded-xl bg-[#F5C518] hover:bg-amber-400 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl transition-transform active:scale-[0.98]"
+                onClick={(e) => void handleSaveWatch(e.currentTarget)}
+                className="flex-1 h-11 px-5 rounded-full bg-[var(--accent)] hover:brightness-110 text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl transition-transform active:scale-[0.97]"
               >
                 <Check className="w-4 h-4 stroke-[3]" />
                 <span>Save Watch</span>
@@ -791,7 +918,7 @@ export const LogWatchModal: React.FC = () => {
         )}
         </>
         )}
-      </div>
+      </motion.div>
     </div>
   );
 };

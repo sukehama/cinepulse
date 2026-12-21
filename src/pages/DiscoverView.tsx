@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { motion } from 'motion/react';
 import {
   Play,
   TrendingUp,
@@ -10,19 +11,24 @@ import {
   Star,
   UserPlus,
   Clock,
-  X,
-  CheckCircle2,
   Sparkles,
   Bookmark,
   Megaphone,
   PartyPopper,
   Loader2,
+  Globe,
+  Heart,
+  Copy,
+  ListOrdered,
+  UserCheck,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { useFlyingAction } from '../context/FlyingActionContext';
 import { MediaCard } from '../components/MediaCard';
+import { ContinueWatchingCard } from '../components/ContinueWatchingCard';
 import { PosterCarousel } from '../components/PosterCarousel';
 import { RatingStrip } from '../components/RatingBadges';
-import { ContinueWatchingItem, MediaItem, MediaType } from '../types';
+import { ContinueWatchingItem, CustomList, MediaItem, MediaType } from '../types';
 import { getCached, setCached } from '../lib/mediaCache';
 import { fetchDiscoverCatalogClient } from '../lib/tmdbClient';
 import { isUnreleased } from '../lib/mediaStatus';
@@ -46,6 +52,15 @@ export const DiscoverView: React.FC = () => {
     setCurrentView,
     acceptedFriends,
     friendActivities,
+    communityActivities,
+    communityReviews,
+    followingUids,
+    isFollowing,
+    toggleFollow,
+    publicLists,
+    likedPublicListIds,
+    toggleLikePublicList,
+    clonePublicList,
     continueWatching,
     markContinueWatchingWatched,
     dismissContinueWatching,
@@ -61,12 +76,15 @@ export const DiscoverView: React.FC = () => {
     watchPartyPreselectedUids,
     clearWatchPartyPreselection,
     communityMembers,
+    getMediaById,
   } = useApp();
 
+  const { triggerFlyTo } = useFlyingAction();
   const watchPartySectionRef = useRef<HTMLElement | null>(null);
 
   const [filterType, setFilterType] = useState<'all' | 'continue' | 'movie' | 'tv' | 'top' | 'party'>('all');
   const [streamingFilter, setStreamingFilter] = useState<string>('all');
+  const [socialTab, setSocialTab] = useState<'community' | 'following' | 'lists'>('community');
 
   // IRL Watch Party state
   const [selectedPartyFriendUids, setSelectedPartyFriendUids] = useState<string[]>([]);
@@ -138,17 +156,20 @@ export const DiscoverView: React.FC = () => {
 
   const streamingServices = ['Netflix', 'Max', 'Apple TV+', 'Prime Video', 'Disney+', 'Hulu'];
 
-  const allAvailableTitles = [
-    ...mediaList,
-    ...discoveredSections.trending.filter(
-      (d) =>
-        !mediaList.some(
-          (m) =>
-            m.mediaType === d.mediaType &&
-            (m.id === d.id || (Boolean(m.imdbId) && m.imdbId === d.imdbId))
-        )
-    ),
-  ];
+  const allAvailableTitles = useMemo(
+    () => [
+      ...mediaList,
+      ...discoveredSections.trending.filter(
+        (d) =>
+          !mediaList.some(
+            (m) =>
+              m.mediaType === d.mediaType &&
+              (m.id === d.id || (Boolean(m.imdbId) && m.imdbId === d.imdbId))
+          )
+      ),
+    ],
+    [mediaList, discoveredSections.trending]
+  );
 
   const spotlightRec = personalizedRecommendations[0];
   const spotlight = spotlightRec?.media || mediaList[0] || allAvailableTitles[0];
@@ -286,33 +307,60 @@ export const DiscoverView: React.FC = () => {
     return { mutualWatchlist, groupPicks };
   }, [selectedPartyFriendUids, partyFriendData, watchHistory, watchlist, allAvailableTitles]);
 
-  const filteredMedia = allAvailableTitles.filter((item) => {
-    if (filterType === 'movie' && item.mediaType !== 'movie') return false;
-    if (filterType === 'tv' && item.mediaType !== 'tv') return false;
-    if (filterType === 'top' && (item.imdbRating || item.rating) < 8.7) return false;
-    if (streamingFilter !== 'all' && !item.streamingPlatforms.includes(streamingFilter)) return false;
-    return true;
-  });
+  const filteredMedia = useMemo(
+    () =>
+      allAvailableTitles.filter((item) => {
+        if (filterType === 'movie' && item.mediaType !== 'movie') return false;
+        if (filterType === 'tv' && item.mediaType !== 'tv') return false;
+        if (filterType === 'top' && (item.imdbRating || item.rating) < 8.7) return false;
+        if (streamingFilter !== 'all' && !item.streamingPlatforms.includes(streamingFilter)) return false;
+        return true;
+      }),
+    [allAvailableTitles, filterType, streamingFilter]
+  );
 
-  const openContinueWatchingItem = (item: ContinueWatchingItem) => {
-    fetchAndOpenMediaById(item.imdbId || item.mediaId, item.mediaType, {
-      id: item.mediaId,
-      imdbId: item.imdbId,
-      tmdbId: item.tmdbId,
-      title: item.title,
-      mediaType: item.mediaType,
-      posterUrl: item.posterUrl,
-      backdropUrl: item.backdropUrl,
-      releaseYear: item.releaseYear,
-    });
-  };
+  const openContinueWatchingItem = useCallback(
+    (item: ContinueWatchingItem) => {
+      fetchAndOpenMediaById(item.imdbId || item.mediaId, item.mediaType, {
+        id: item.mediaId,
+        imdbId: item.imdbId,
+        tmdbId: item.tmdbId,
+        title: item.title,
+        mediaType: item.mediaType,
+        posterUrl: item.posterUrl,
+        backdropUrl: item.backdropUrl,
+        releaseYear: item.releaseYear,
+      });
+    },
+    [fetchAndOpenMediaById]
+  );
 
-  const trendingRail =
-    discoveredSections.trending.length > 0
-      ? discoveredSections.trending.slice(0, 16)
-      : allAvailableTitles.slice(0, 12);
+  const handleMarkContinueWatched = useCallback(
+    (item: ContinueWatchingItem, sourceEl: HTMLElement) => {
+      const poster = resolvePosterUrl(item.mediaId, item.posterUrl, {
+        imdbId: item.imdbId,
+        tmdbId: item.tmdbId,
+        mediaType: item.mediaType,
+      });
+      triggerFlyTo('diary', sourceEl, { posterUrl: poster });
+      void markContinueWatchingWatched(item);
+    },
+    [resolvePosterUrl, triggerFlyTo, markContinueWatchingWatched]
+  );
 
-  const recommendedRail = personalizedRecommendations.slice(0, 16);
+  const trendingRail = useMemo(
+    () =>
+      discoveredSections.trending.length > 0
+        ? discoveredSections.trending.slice(0, 16)
+        : allAvailableTitles.slice(0, 12),
+    [discoveredSections.trending, allAvailableTitles]
+  );
+
+  const recommendedRail = useMemo(
+    () => personalizedRecommendations.slice(0, 16),
+    [personalizedRecommendations]
+  );
+
   const recommendedMatchMap = useMemo(() => {
     const map: Record<string, { matchPercent: number; reason: string }> = {};
     recommendedRail.forEach((rec) => {
@@ -321,16 +369,142 @@ export const DiscoverView: React.FC = () => {
     return map;
   }, [recommendedRail]);
 
-  const topRatedRail = allAvailableTitles
-    .filter((m) => (m.imdbRating || m.rating) >= 8.7)
-    .slice(0, 16);
+  const topRatedRail = useMemo(
+    () =>
+      allAvailableTitles
+        .filter((m) => (m.imdbRating || m.rating) >= 8.7)
+        .slice(0, 16),
+    [allAvailableTitles]
+  );
 
-  const tvSeriesRail = allAvailableTitles
-    .filter((m) => m.mediaType === 'tv')
-    .slice(0, 16);
+  const tvSeriesRail = useMemo(
+    () => allAvailableTitles.filter((m) => m.mediaType === 'tv').slice(0, 16),
+    [allAvailableTitles]
+  );
+
+  // Social Pulse Feed: merge friend logs, community logs, and recent reviews (including episode reviews),
+  // boosting followed accounts to the top.
+  const mergedSocialFeed = useMemo(() => {
+    interface SocialFeedEntry {
+      id: string;
+      kind: 'log' | 'review';
+      authorUid: string;
+      authorName: string;
+      authorHandle: string;
+      authorAvatar: string;
+      mediaId: string;
+      mediaTitle: string;
+      mediaType: MediaType;
+      posterUrl: string;
+      releaseYear: number;
+      rating: number;
+      review?: string;
+      dateLabel: string;
+      episodeTag?: string;
+      sortScore: number;
+      isFollowed: boolean;
+    }
+
+    const items: SocialFeedEntry[] = [];
+    const seenKeys = new Set<string>();
+    const acceptedFriendUids = new Set(acceptedFriends.map((f) => f.uid));
+
+    const pushLog = (act: (typeof friendActivities)[number], isFriendSource: boolean) => {
+      const dedupeKey = `log_${act.friendId}_${act.mediaId}_${act.watchedAt}`;
+      if (seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
+      const followed = followingUids.has(act.friendId) || acceptedFriendUids.has(act.friendId);
+      const ts = Date.parse(act.watchedAt) || 0;
+      items.push({
+        id: act.id,
+        kind: 'log',
+        authorUid: act.friendId,
+        authorName: act.friendName,
+        authorHandle:
+          act.friendHandle || `@${act.friendName.toLowerCase().replace(/[^a-z0-9]+/g, '')}`,
+        authorAvatar: act.friendAvatar,
+        mediaId: act.mediaId,
+        mediaTitle: act.mediaTitle,
+        mediaType: act.mediaType,
+        posterUrl: act.posterUrl,
+        releaseYear: act.releaseYear,
+        rating: act.rating > 5 ? act.rating / 2 : act.rating,
+        review: act.review,
+        dateLabel: act.watchedAt,
+        sortScore: ts + (followed ? 1000 * 60 * 60 * 24 * 365 : isFriendSource ? 1000 * 60 * 60 * 24 * 30 : 0),
+        isFollowed: followed,
+      });
+    };
+
+    friendActivities.forEach((a) => pushLog(a, true));
+    communityActivities.forEach((a) => pushLog(a, false));
+
+    communityReviews.slice(0, 24).forEach((rev) => {
+      const authorUid = rev.userId || rev.authorName;
+      const followed = Boolean(rev.userId && (followingUids.has(rev.userId) || acceptedFriendUids.has(rev.userId)));
+      const mediaObj = getMediaById(rev.mediaId);
+      const dedupeKey = `rev_${rev.id}`;
+      if (seenKeys.has(dedupeKey)) return;
+      seenKeys.add(dedupeKey);
+      const ts = Date.parse(rev.createdAt) || 0;
+      const episodeTag =
+        rev.seasonNumber && rev.episodeNumber
+          ? `S${String(rev.seasonNumber).padStart(2, '0')}E${String(rev.episodeNumber).padStart(2, '0')}`
+          : undefined;
+      items.push({
+        id: dedupeKey,
+        kind: 'review',
+        authorUid,
+        authorName: rev.authorName,
+        authorHandle:
+          rev.authorHandle || `@${rev.authorName.toLowerCase().replace(/[^a-z0-9]+/g, '')}`,
+        authorAvatar: rev.authorAvatar,
+        mediaId: rev.mediaId,
+        mediaTitle: rev.mediaTitle || mediaObj?.title || rev.mediaId,
+        mediaType: rev.mediaType || mediaObj?.mediaType || 'movie',
+        posterUrl: rev.mediaPoster || mediaObj?.posterUrl || '',
+        releaseYear: mediaObj?.releaseYear || 0,
+        rating: rev.rating > 5 ? rev.rating / 2 : rev.rating,
+        review: rev.content,
+        dateLabel: rev.createdAt,
+        episodeTag,
+        sortScore: ts + (followed ? 1000 * 60 * 60 * 24 * 365 : 0),
+        isFollowed: followed,
+      });
+    });
+
+    items.sort((a, b) => b.sortScore - a.sortScore);
+    return items;
+  }, [friendActivities, communityActivities, communityReviews, followingUids, acceptedFriends, getMediaById]);
+
+  const displayedSocialItems = useMemo(() => {
+    const base =
+      socialTab === 'following'
+        ? mergedSocialFeed.filter((item) => item.isFollowed)
+        : mergedSocialFeed;
+    return base.slice(0, 12);
+  }, [mergedSocialFeed, socialTab]);
+
+  const getPublicListCollage = useCallback(
+    (list: CustomList): string[] => {
+      if (list.coverPosters && list.coverPosters.length > 0) {
+        return list.coverPosters.slice(0, 4);
+      }
+      return list.mediaIds
+        .slice(0, 4)
+        .map((id) => {
+          const m = getMediaById(id);
+          return m ? resolvePosterUrl(m.id, m.posterUrl, m) : '';
+        })
+        .filter(Boolean);
+    },
+    [getMediaById, resolvePosterUrl]
+  );
+
+  const spotlightPulseScore = spotlight ? (getCommunityUserScore(spotlight) ?? 0) : 0;
 
   return (
-    <div className="space-y-10 view-enter">
+    <div className="space-y-10 sm:space-y-12">
       {/* ============================================================== */}
       {/* SITEWIDE ADMIN ANNOUNCEMENT BANNER */}
       {/* ============================================================== */}
@@ -346,260 +520,203 @@ export const DiscoverView: React.FC = () => {
       )}
 
       {/* ============================================================== */}
-      {/* CONTINUE WATCHING (ABOVE HERO SPOTLIGHT WHEN ACTIVE) */}
-      {/* ============================================================== */}
-      {continueWatching.length > 0 && (
-        <section className="space-y-4">
-          <div className="flex items-center justify-between gap-3">
-            <div className="flex items-center gap-2">
-              <Clock className="w-4 h-4 text-[#F5C518]" />
-              <h2 className="text-lg sm:text-xl font-black text-white tracking-tight uppercase">
-                Continue Watching
-              </h2>
-              <span className="px-2 py-0.5 text-[10px] font-mono font-bold bg-[#F5C518]/15 border border-[#F5C518]/35 text-[#F5C518] rounded-full">
-                {continueWatching.length}
-              </span>
-            </div>
-            <span className="text-[11px] font-mono text-[#9BA1A6] hidden sm:inline">
-              Final 20m auto-completes to Diary
-            </span>
-          </div>
-
-          <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
-            {continueWatching.map((item) => {
-              const barWidth = Math.max(4, Math.min(100, item.progressPercent || 0));
-              const isUpNext = item.progressPercent === 0 && item.elapsedMinutes === 0;
-              return (
-                <div
-                  key={item.id}
-                  onClick={() => openContinueWatchingItem(item)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      openContinueWatchingItem(item);
-                    }
-                  }}
-                  className="group relative w-[272px] sm:w-[300px] shrink-0 bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-color)] hover:border-[var(--accent)] rounded-xl overflow-hidden cursor-pointer transition-all"
-                >
-                  <div className="relative aspect-video w-full bg-neutral-950 overflow-hidden">
-                    <img
-                      src={
-                        item.backdropUrl ||
-                        resolvePosterUrl(item.mediaId, item.posterUrl, {
-                          imdbId: item.imdbId,
-                          tmdbId: item.tmdbId,
-                          mediaType: item.mediaType,
-                        })
-                      }
-                      alt={item.title}
-                      referrerPolicy="no-referrer"
-                      loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 brightness-90"
-                    />
-                    <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/30 to-black/20" />
-
-                    {/* Top badges: Episode/Film + Remaining time + Dismiss */}
-                    <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
-                      <span className="px-2 py-0.5 rounded bg-black/80 border border-white/15 text-[10px] font-mono font-bold text-white uppercase tracking-wider">
-                        {item.mediaType === 'tv' && item.seasonNumber && item.episodeNumber
-                          ? `S${item.seasonNumber} · E${item.episodeNumber}`
-                          : 'FILM'}
-                      </span>
-
-                      <div className="flex items-center gap-1.5">
-                        <span className="px-2 py-0.5 rounded bg-[var(--accent)] text-black text-[10px] font-black uppercase tracking-wider">
-                          {isUpNext ? 'Up Next' : `${item.remainingMinutes}m left`}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            dismissContinueWatching(item.id);
-                          }}
-                          aria-label={`Remove ${item.title} from Continue Watching`}
-                          className="w-6 h-6 rounded-full bg-black/80 hover:bg-red-600 border border-white/15 text-white flex items-center justify-center transition-colors"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
-                      </div>
-                    </div>
-
-                    {/* Progress track anchored at bottom of thumbnail */}
-                    <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15">
-                      <div
-                        className="h-full bg-[var(--accent)] transition-all duration-300"
-                        style={{ width: `${barWidth}%` }}
-                      />
-                    </div>
-                  </div>
-
-                  <div className="p-3 flex items-center justify-between gap-2.5">
-                    <div className="min-w-0 flex-1">
-                      <h3 className="text-xs sm:text-sm font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
-                        {item.title}
-                      </h3>
-                      <p className="text-[11px] text-[#9BA1A6] truncate mt-0.5">
-                        {item.mediaType === 'tv' && item.episodeTitle
-                          ? item.episodeTitle
-                          : `${item.progressPercent}% watched · ${item.elapsedMinutes}/${item.totalMinutes}m`}
-                      </p>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        void markContinueWatchingWatched(item);
-                      }}
-                      title="Mark as Watched"
-                      className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-[var(--accent)] hover:text-black border border-[var(--border-color)] text-white text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0 transition-colors"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5 text-[var(--accent)] group-hover:text-current" />
-                      <span>Watched</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
-
-      {/* ============================================================== */}
-      {/* FULL-BLEED PERSONALIZED HERO SPOTLIGHT */}
+      {/* EXPANSIVE EDGE-TO-EDGE CINEMATIC HERO SPOTLIGHT */}
       {/* ============================================================== */}
       {spotlight && (
-        <section className="relative w-full overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl">
-          <div className="relative min-h-[360px] sm:min-h-0 sm:aspect-[21/9] w-full overflow-hidden flex flex-col justify-end">
+        <section className="relative -mx-4 sm:-mx-6 lg:-mx-8 overflow-hidden">
+          <div className="relative min-h-[420px] sm:min-h-[480px] lg:min-h-[540px] w-full flex flex-col justify-end overflow-hidden">
             <img
               src={spotlight.backdropUrl || spotlight.posterUrl}
               alt={spotlight.title}
               referrerPolicy="no-referrer"
               decoding="async"
-              className="absolute inset-0 w-full h-full object-cover object-center brightness-90"
+              className="absolute inset-0 w-full h-full object-cover object-[center_22%] brightness-[0.88] scale-[1.01]"
             />
-            <div className="absolute inset-0 bg-gradient-to-t from-[#09090B] via-black/75 via-45% to-black/35 pointer-events-none" />
-            <div className="absolute inset-0 bg-gradient-to-r from-[#09090B]/95 via-black/60 via-45% to-transparent pointer-events-none" />
-            <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_72%_35%,rgba(0,0,0,0.08)_0%,rgba(0,0,0,0.52)_68%,rgba(9,9,11,0.88)_100%)] pointer-events-none" />
+            {/* Multi-stop cinematic vignettes seamlessly blending into page canvas */}
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background:
+                  'linear-gradient(to top, var(--bg-canvas, #09090b) 0%, rgba(9,9,11,0.78) 28%, rgba(9,9,11,0.28) 62%, rgba(9,9,11,0.55) 100%)',
+              }}
+            />
+            <div
+              className="absolute inset-0 pointer-events-none"
+              style={{
+                background:
+                  'linear-gradient(to right, var(--bg-canvas, #09090b) 0%, rgba(9,9,11,0.72) 34%, transparent 72%)',
+              }}
+            />
+            <div
+              className="hidden lg:block absolute inset-y-0 right-0 w-32 pointer-events-none"
+              style={{
+                background: 'linear-gradient(to left, var(--bg-canvas, #09090b), transparent)',
+              }}
+            />
 
-            {/* Top-Left Frosted-Glass Match Pill */}
-            <div className="absolute top-4 left-4 sm:top-6 sm:left-10 z-10 flex flex-wrap items-center gap-2">
-              {spotlightRec && (
-                <span className="px-3 py-1 rounded-full bg-black/65 backdrop-blur-md border border-[#F5C518]/50 text-[#F5C518] text-xs font-mono font-black tracking-tight shadow-xl inline-flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{spotlightRec.matchPercent}% Match</span>
+            <div className="relative z-10 w-full px-4 sm:px-6 lg:px-8 pt-20 pb-8 sm:pb-12 max-w-2xl">
+              {/* Frosted Metadata Pills */}
+              <div className="flex flex-wrap items-center gap-2 mb-3.5">
+                {spotlightRec && (
+                  <span className="px-2.5 py-1 rounded-full bg-black/55 backdrop-blur-md border border-[var(--accent)]/45 text-[var(--accent)] text-[11px] font-mono font-bold tracking-tight inline-flex items-center gap-1 tabular-nums">
+                    <Sparkles className="w-3 h-3" />
+                    <span>{spotlightRec.matchPercent}% Match</span>
+                  </span>
+                )}
+                {(spotlightUnreleased || spotlightPulseScore > 0) && (
+                  <span className="inline-flex items-center px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/[0.12]">
+                    <RatingStrip
+                      media={{
+                        releaseDate: spotlight.releaseDate,
+                        releaseYear: spotlight.releaseYear,
+                        voteCount: spotlight.voteCount,
+                        status: spotlight.status,
+                        userScore: spotlightPulseScore,
+                      }}
+                      size="xs"
+                    />
+                  </span>
+                )}
+                <span className="px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-md border border-white/[0.12] text-[11px] font-mono text-white/90 tabular-nums">
+                  {spotlight.releaseYear}
                 </span>
-              )}
-              {spotlightRec?.reason && (
-                <span className="px-3 py-1 rounded-full bg-black/55 backdrop-blur-md border border-white/15 text-zinc-400 text-[11px] font-medium">
-                  {spotlightRec.reason}
-                </span>
-              )}
-            </div>
-
-            <div className="relative z-10 p-4 sm:p-10 max-w-2xl">
-              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1.5 text-[11px] sm:text-xs font-semibold mb-2 sm:mb-3 text-[#9BA1A6]">
-                <RatingStrip
-                  media={{
-                    releaseDate: spotlight.releaseDate,
-                    releaseYear: spotlight.releaseYear,
-                    voteCount: spotlight.voteCount,
-                    status: spotlight.status,
-                    imdbRating: spotlight.imdbRating || (spotlight.rating > 0 ? spotlight.rating : undefined),
-                    rottenTomatoes: spotlight.rottenTomatoes,
-                    userScore: getCommunityUserScore(spotlight),
-                  }}
-                  size="xs"
-                />
-                <span aria-hidden="true" className="text-white/30">·</span>
-                <span className="font-mono text-white/90">{spotlight.releaseYear}</span>
-                {spotlight.genres.slice(0, 3).map((g) => (
+                {spotlight.genres.slice(0, 2).map((g) => (
                   <span
                     key={g}
-                    className="hidden sm:inline-flex px-2 py-0.5 rounded-full bg-white/[0.08] border border-white/[0.12] text-[10px] font-semibold text-white/85"
+                    className="hidden sm:inline-flex px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-md border border-white/[0.1] text-[11px] font-medium text-white/85"
                   >
                     {g}
                   </span>
                 ))}
               </div>
 
-              {/* Stylized Title Logo ONLY when loaded; Plain-text <h1> ONLY as fallback */}
-              <div className="mb-2.5 sm:mb-3 min-h-[40px] sm:min-h-[48px] flex items-center">
+              {/* Stylized Title Lockup */}
+              <div className="mb-3 min-h-[44px] sm:min-h-[56px] flex items-center">
                 {spotlightLogoUrl && logoStatus !== 'error' && (
                   <img
                     src={spotlightLogoUrl}
                     alt={spotlight.title}
                     onLoad={() => setLogoStatus('loaded')}
                     onError={() => setLogoStatus('error')}
-                    className={`max-h-12 sm:max-h-20 max-w-[230px] sm:max-w-[300px] object-contain drop-shadow-2xl transition-opacity duration-200 ${
+                    className={`max-h-14 sm:max-h-20 max-w-[260px] sm:max-w-[340px] object-contain drop-shadow-2xl transition-opacity duration-200 ${
                       logoStatus === 'loaded' ? 'opacity-100' : 'opacity-0 absolute pointer-events-none'
                     }`}
                   />
                 )}
                 {logoStatus === 'error' && (
-                  <h1 className="text-2xl sm:text-4xl md:text-5xl font-black text-white tracking-tight leading-tight">
+                  <h1 className="text-3xl sm:text-5xl font-black text-white tracking-tight leading-[1.08] text-balance drop-shadow-lg">
                     {spotlight.title}
                   </h1>
                 )}
               </div>
 
-              <p className="text-xs sm:text-sm text-[#cbd5e1] line-clamp-2 leading-relaxed mb-4 sm:mb-6 max-w-xl">
+              <p className="text-xs sm:text-sm text-zinc-200/90 line-clamp-2 sm:line-clamp-3 leading-relaxed mb-5 sm:mb-6 max-w-xl">
                 {spotlight.overview}
               </p>
 
+              {/* Prominent Tactile Action Row */}
               <div
-                className={`grid gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center sm:gap-3 ${
+                className={`grid gap-2.5 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center ${
                   !spotlightUnreleased
-                    ? 'grid-cols-[1.4fr_1fr_auto]'
-                    : 'grid-cols-[1.4fr_1fr]'
+                    ? 'grid-cols-[1.35fr_1fr_auto]'
+                    : 'grid-cols-[1.35fr_1fr]'
                 }`}
               >
                 <button
                   onClick={() => openMediaDetail(spotlight)}
-                  className="h-11 px-3 sm:px-7 rounded-full sm:rounded-xl bg-[var(--accent)] hover:brightness-110 text-black font-black text-xs sm:text-sm tracking-wider uppercase flex items-center justify-center gap-1.5 sm:gap-2 transition-all active:scale-95 shadow-lg whitespace-nowrap min-w-0"
+                  className="h-11 px-4 sm:px-7 rounded-full bg-[var(--accent)] hover:brightness-110 text-black font-black text-xs sm:text-sm tracking-wide flex items-center justify-center gap-2 transition-all active:scale-[0.97] shadow-[0_10px_30px_-8px_var(--accent-glow)] whitespace-nowrap min-w-0"
                 >
                   <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
                   <span>Details</span>
                 </button>
 
                 <button
-                  onClick={() => toggleWatchlist(spotlight.id)}
-                  className={`h-11 px-2.5 sm:px-5 rounded-full sm:rounded-xl border backdrop-blur-md text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-95 min-w-0 ${
+                  onClick={(e) => {
+                    if (!spotlightInWatchlist) {
+                      triggerFlyTo('watchlist', e.currentTarget, {
+                        posterUrl: resolvePosterUrl(spotlight.id, spotlight.posterUrl, spotlight),
+                      });
+                    }
+                    toggleWatchlist(spotlight.id);
+                  }}
+                  className={`h-11 px-3.5 sm:px-5 rounded-full border backdrop-blur-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-[0.97] min-w-0 ${
                     spotlightInWatchlist
                       ? 'bg-[var(--accent)]/20 border-[var(--accent)] text-[var(--accent)]'
-                      : 'bg-black/75 hover:bg-white/[0.1] border-white/[0.18] text-white'
+                      : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/[0.16] text-white'
                   }`}
                 >
-                  <Bookmark className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${spotlightInWatchlist ? 'fill-current' : ''}`} />
+                  <Bookmark
+                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
+                      spotlightInWatchlist ? 'fill-current' : ''
+                    }`}
+                  />
                   <span className="truncate">
-                    {spotlightUnreleased ? (
-                      spotlightInWatchlist ? 'Notify ✓' : 'Notify Me'
-                    ) : spotlightInWatchlist ? (
-                      <>
-                        <span className="sm:hidden">Saved</span>
-                        <span className="hidden sm:inline">Watchlisted</span>
-                      </>
-                    ) : (
-                      <>
-                        <span className="sm:hidden">+ Watchlist</span>
-                        <span className="hidden sm:inline">+ Watchlist</span>
-                      </>
-                    )}
+                    {spotlightUnreleased
+                      ? spotlightInWatchlist
+                        ? 'Notify ✓'
+                        : 'Notify Me'
+                      : spotlightInWatchlist
+                      ? 'Watchlisted'
+                      : 'Watchlist'}
                   </span>
                 </button>
 
                 {!spotlightUnreleased && (
                   <button
                     onClick={() => openLogModal(spotlight)}
-                    className="h-11 px-3.5 sm:px-5 rounded-full sm:rounded-xl bg-black/75 hover:bg-white/[0.1] text-white font-semibold text-xs sm:text-sm border border-white/[0.18] backdrop-blur-md flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap active:scale-95 shrink-0"
+                    className="h-11 px-4 sm:px-5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-white font-semibold text-xs sm:text-sm border border-white/[0.16] backdrop-blur-xl flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-[0.97] shrink-0"
                   >
-                    <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.5] text-[var(--accent)] shrink-0" />
+                    <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.75] text-[var(--accent)] shrink-0" />
                     <span>Log</span>
                   </button>
                 )}
               </div>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* ============================================================== */}
+      {/* UPGRADED "CONTINUE WATCHING" HORIZONTAL STRIP */}
+      {/* ============================================================== */}
+      {continueWatching.length > 0 && (
+        <section className="space-y-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <Clock className="w-4 h-4 text-[var(--accent)]" />
+              <h2 className="text-base sm:text-lg font-bold text-white tracking-tight">
+                Continue Watching
+              </h2>
+              <span className="text-xs font-medium tabular-nums text-[#9BA1A6]">
+                · {continueWatching.length}
+              </span>
+            </div>
+            <span className="text-xs font-medium text-[#9BA1A6] hidden sm:inline">
+              Final 20m auto-logs to Diary
+            </span>
+          </div>
+
+          <div className="relative">
+            <div className="grid grid-flow-col auto-cols-[minmax(280px,82%)] sm:auto-cols-[minmax(280px,46%)] lg:auto-cols-[minmax(280px,32%)] gap-4 overflow-x-auto snap-x snap-mandatory no-scrollbar pb-2 pr-6 -mx-4 pl-4 sm:mx-0 sm:pl-0">
+              {continueWatching.map((item) => {
+                const img =
+                  item.backdropUrl ||
+                  resolvePosterUrl(item.mediaId, item.posterUrl, {
+                    imdbId: item.imdbId,
+                    tmdbId: item.tmdbId,
+                    mediaType: item.mediaType,
+                  });
+                return (
+                  <ContinueWatchingCard
+                    key={item.id}
+                    item={item}
+                    resolvedImage={img}
+                    onOpen={openContinueWatchingItem}
+                    onMarkWatched={handleMarkContinueWatched}
+                    onDismiss={dismissContinueWatching}
+                  />
+                );
+              })}
             </div>
           </div>
         </section>
@@ -629,142 +746,375 @@ export const DiscoverView: React.FC = () => {
         isLoading={isLoadingDiscover && trendingRail.length === 0}
       />
 
-      {/* FRIENDS ACTIVITY LIVE SHELF */}
+      {/* SOCIAL PULSE FEED: FOLLOWING, COMMUNITY & PUBLIC LISTS */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#F5C518]" />
+            <Users className="w-4 h-4 text-[var(--accent)]" />
             <h2 className="text-lg sm:text-xl font-black text-white tracking-tight uppercase">
-              Friends Activity
+              Pulse Social Feed
             </h2>
           </div>
 
-          <button
-            type="button"
-            onClick={() => (firebaseUser ? setCurrentView('profile') : setAuthModalOpen(true))}
-            className="text-xs font-bold text-[#F5C518] hover:text-amber-300 uppercase tracking-wider flex items-center gap-1.5 transition-colors"
-          >
-            <UserPlus className="w-3.5 h-3.5" />
-            <span>{firebaseUser ? 'Find Friends' : 'Sign In'}</span>
-          </button>
-        </div>
-
-        {!firebaseUser ? (
-          <div className="p-5 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <p className="text-sm font-bold text-white">See what friends are watching right now</p>
-              <p className="text-xs text-[#9BA1A6] mt-0.5">
-                Sign in with Google or Email to connect with friends and share film logs.
-              </p>
+          <div className="flex items-center gap-2 flex-wrap">
+            <div className="flex items-center gap-0.5 p-1 rounded-full bg-white/[0.04] border border-white/[0.08]">
+              {(
+                [
+                  { id: 'community', label: 'Community' },
+                  { id: 'following', label: 'Following' },
+                  { id: 'lists', label: `Public Lists${publicLists.length > 0 ? ` (${publicLists.length})` : ''}` },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSocialTab(tab.id)}
+                  className={`px-3 py-1 rounded-full text-[11px] font-bold tracking-wide transition-colors whitespace-nowrap ${
+                    socialTab === tab.id
+                      ? 'bg-[var(--accent)] text-black'
+                      : 'text-[#9BA1A6] hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
+
             <button
               type="button"
-              onClick={() => setAuthModalOpen(true)}
-              className="px-4 py-2 rounded-full bg-[var(--accent)] hover:brightness-110 text-black text-xs font-black uppercase tracking-wider shrink-0 transition-transform active:scale-95"
+              onClick={() => setCurrentView(socialTab === 'lists' ? 'lists' : 'search')}
+              className="text-xs font-bold text-[var(--accent)] hover:brightness-110 uppercase tracking-wider flex items-center gap-1 transition-colors px-2"
             >
-              Sign In
+              {socialTab === 'lists' ? (
+                <>
+                  <ListOrdered className="w-3.5 h-3.5" />
+                  <span>All Lists</span>
+                </>
+              ) : (
+                <>
+                  <UserPlus className="w-3.5 h-3.5" />
+                  <span>Find People</span>
+                </>
+              )}
             </button>
           </div>
-        ) : friendActivities.length === 0 ? (
-          <div className="p-5 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        </div>
+
+        {socialTab === 'lists' ? (
+          publicLists.length === 0 ? (
+            <div className="p-6 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <p className="text-sm font-bold text-white">No public lists published yet</p>
+                <p className="text-xs text-[#9BA1A6] mt-0.5">
+                  Create a list and toggle it Public to share your curated rankings with Pulse.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCurrentView('lists')}
+                className="px-4 py-2 rounded-full bg-[var(--accent)] text-black text-xs font-black uppercase tracking-wider shrink-0"
+              >
+                Create List
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+              {publicLists.slice(0, 6).map((list) => {
+                const collage = getPublicListCollage(list);
+                const isLiked = likedPublicListIds.has(list.id);
+                const isOwner = Boolean(firebaseUser && list.userId === firebaseUser.uid);
+                return (
+                  <div
+                    key={list.id}
+                    onClick={() => setCurrentView('lists')}
+                    className="group cursor-pointer rounded-2xl overflow-hidden bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--accent)]/60 transition-all flex flex-col"
+                  >
+                    <div className="h-32 bg-neutral-950 grid grid-cols-4 gap-px overflow-hidden">
+                      {collage.length > 0 ? (
+                        Array.from({ length: 4 }).map((_, idx) => {
+                          const src = collage[idx % collage.length];
+                          return (
+                            <img
+                              key={idx}
+                              src={src}
+                              alt=""
+                              referrerPolicy="no-referrer"
+                              loading="lazy"
+                              className="w-full h-full object-cover opacity-90 group-hover:scale-105 transition-transform duration-300"
+                            />
+                          );
+                        })
+                      ) : (
+                        <div className="col-span-4 flex items-center justify-center bg-gradient-to-br from-neutral-900 to-black text-white/20">
+                          <Globe className="w-8 h-8" />
+                        </div>
+                      )}
+                    </div>
+                    <div className="p-3.5 flex-1 flex flex-col gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-wider text-[var(--accent)] mb-0.5">
+                          <Globe className="w-3 h-3" />
+                          <span>{list.isRanked ? 'Ranked' : 'Collection'}</span>
+                          <span className="text-[#9BA1A6] font-mono">· {list.mediaIds.length} titles</span>
+                        </div>
+                        <h4 className="text-sm font-bold text-white truncate group-hover:text-[var(--accent)] transition-colors">
+                          {list.title}
+                        </h4>
+                      </div>
+                      <div className="mt-auto pt-2 border-t border-white/[0.06] flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (list.userId) {
+                              openUserProfile(list.userId, {
+                                uid: list.userId,
+                                displayName: list.ownerName || 'Pulse Member',
+                                handle: list.ownerHandle || '@member',
+                                photoURL:
+                                  list.ownerAvatar ||
+                                  `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                                    list.ownerName || 'Pulse'
+                                  )}&background=18181b&color=F5C518`,
+                                bio: '',
+                                favoriteIds: [],
+                              });
+                            }
+                          }}
+                          className="flex items-center gap-1.5 min-w-0 hover:opacity-80"
+                        >
+                          <img
+                            src={
+                              list.ownerAvatar ||
+                              `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                                list.ownerName || 'Pulse'
+                              )}&background=18181b&color=F5C518`
+                            }
+                            alt={list.ownerName || 'Member'}
+                            referrerPolicy="no-referrer"
+                            className="w-5 h-5 rounded-full object-cover border border-white/15 shrink-0"
+                          />
+                          <span className="text-[11px] font-semibold text-[#9BA1A6] truncate">
+                            {list.ownerName || 'Pulse Member'}
+                          </span>
+                        </button>
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              toggleLikePublicList(list.id);
+                            }}
+                            className={`px-2 py-1 rounded-full text-[11px] font-mono flex items-center gap-1 border transition-colors ${
+                              isLiked
+                                ? 'bg-rose-500/15 border-rose-500/40 text-rose-400'
+                                : 'bg-white/[0.04] border-white/[0.08] text-[#9BA1A6] hover:text-white'
+                            }`}
+                          >
+                            <Heart className={`w-3 h-3 ${isLiked ? 'fill-current' : ''}`} />
+                            <span className="tabular-nums">{list.likesCount || 0}</span>
+                          </button>
+                          {!isOwner && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void clonePublicList(list);
+                              }}
+                              title="Clone list to My Lists"
+                              className="p-1.5 rounded-full bg-white/[0.04] border border-white/[0.08] text-[#9BA1A6] hover:text-[var(--accent)] hover:border-[var(--accent)]/40 transition-colors"
+                            >
+                              <Copy className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )
+        ) : displayedSocialItems.length === 0 ? (
+          <div className="p-6 bg-[var(--bg-card)] border border-[var(--border-color)] rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <p className="text-sm font-bold text-white">
-                {acceptedFriends.length === 0
-                  ? 'No friends added yet'
-                  : 'Waiting on your friends’ next watch log'}
+                {socialTab === 'following'
+                  ? firebaseUser
+                    ? 'Your Following feed is quiet right now'
+                    : 'Sign in to see logs from people you follow'
+                  : 'No community activity yet'}
               </p>
               <p className="text-xs text-[#9BA1A6] mt-0.5">
-                Search Pulse members by @username to see their ratings and reviews here.
+                {socialTab === 'following'
+                  ? 'Follow members from the Community feed or Universal Search to boost their logs here.'
+                  : 'Be the first to log a film or post an episode review on Pulse.'}
               </p>
             </div>
             <button
               type="button"
-              onClick={() => setCurrentView('search')}
-              className="px-4 py-2 rounded-full bg-white/[0.08] hover:bg-[var(--accent)] hover:text-black border border-white/[0.14] text-white text-xs font-bold uppercase tracking-wider shrink-0 transition-colors"
+              onClick={() =>
+                socialTab === 'following' && !firebaseUser
+                  ? setAuthModalOpen(true)
+                  : socialTab === 'following'
+                  ? setSocialTab('community')
+                  : setCurrentView('search')
+              }
+              className="px-4 py-2 rounded-full bg-[var(--accent)] hover:brightness-110 text-black text-xs font-black uppercase tracking-wider shrink-0"
             >
-              Search Members
+              {socialTab === 'following' && !firebaseUser
+                ? 'Sign In'
+                : socialTab === 'following'
+                ? 'Browse Community'
+                : 'Find Members'}
             </button>
           </div>
         ) : (
           <div className="flex gap-3.5 overflow-x-auto no-scrollbar pb-2">
-            {friendActivities.map((act) => (
-              <button
-                key={act.id}
-                type="button"
-                onClick={() =>
-                  fetchAndOpenMediaById(act.mediaId, act.mediaType, {
-                    id: act.mediaId,
-                    title: act.mediaTitle,
-                    mediaType: act.mediaType,
-                    posterUrl: act.posterUrl,
-                    releaseYear: act.releaseYear,
-                  })
-                }
-                className="group w-72 shrink-0 text-left p-3.5 bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-color)] hover:border-[var(--accent)] rounded-xl flex items-start gap-3 transition-all"
-              >
-                <img
-                  src={resolvePosterUrl(act.mediaId, act.posterUrl)}
-                  alt={act.mediaTitle}
-                  referrerPolicy="no-referrer"
-                  className="w-14 aspect-[2/3] object-cover rounded border border-white/10 shrink-0"
-                />
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const friendSeed = acceptedFriends.find((f) => f.uid === act.friendId);
-                      openUserProfile(act.friendId, friendSeed || {
-                        uid: act.friendId,
-                        displayName: act.friendName,
-                        handle: act.friendHandle || `@${act.friendName.toLowerCase().replace(/[^a-z0-9]+/g, '')}`,
-                        photoURL: act.friendAvatar,
-                        bio: '',
-                        favoriteIds: [],
+            {displayedSocialItems.map((act) => {
+              const isSelf = Boolean(firebaseUser && act.authorUid === firebaseUser.uid);
+              const canFollow =
+                !isSelf && Boolean(act.authorUid) && !act.authorUid.includes(' ') && act.authorUid.length > 4;
+              const followed = isFollowing(act.authorUid);
+              return (
+                <div
+                  key={act.id}
+                  onClick={() =>
+                    fetchAndOpenMediaById(act.mediaId, act.mediaType, {
+                      id: act.mediaId,
+                      title: act.mediaTitle,
+                      mediaType: act.mediaType,
+                      posterUrl: act.posterUrl,
+                      releaseYear: act.releaseYear,
+                    })
+                  }
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault();
+                      fetchAndOpenMediaById(act.mediaId, act.mediaType, {
+                        id: act.mediaId,
+                        title: act.mediaTitle,
+                        mediaType: act.mediaType,
+                        posterUrl: act.posterUrl,
+                        releaseYear: act.releaseYear,
                       });
-                    }}
-                    className="flex items-center gap-2 hover:opacity-85 cursor-pointer"
-                    title={`View ${act.friendName}'s profile`}
-                  >
-                    <img
-                      src={act.friendAvatar}
-                      alt={act.friendName}
-                      referrerPolicy="no-referrer"
-                      className="w-5 h-5 rounded-full object-cover object-[50%_18%] border border-white/15 shrink-0"
-                    />
-                    <span className="text-xs font-bold text-white truncate hover:text-[#F5C518] transition-colors">
-                      {act.friendName}
-                    </span>
-                  </div>
-                  <h4 className="text-xs font-semibold text-[#F5C518] truncate group-hover:underline">
-                    {act.mediaTitle}
-                  </h4>
-                  <div className="flex items-center gap-2 text-[11px] font-mono text-[#9BA1A6]">
-                    {act.rating > 0 && (
-                      <span className="inline-flex items-center gap-0.5 text-[#F5C518] font-bold">
-                        <Star className="w-3 h-3 fill-current" />
-                        <span>
-                          {(act.rating > 5 ? act.rating / 2 : act.rating).toFixed(1)}
+                    }
+                  }}
+                  className="group w-80 shrink-0 text-left p-3.5 bg-[var(--bg-card)] hover:bg-[var(--bg-elevated)] border border-[var(--border-color)] hover:border-[var(--accent)]/60 rounded-2xl flex items-start gap-3 transition-all cursor-pointer"
+                >
+                  <img
+                    src={resolvePosterUrl(act.mediaId, act.posterUrl)}
+                    alt={act.mediaTitle}
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
+                    className="w-14 aspect-[2/3] object-cover rounded-lg border border-white/10 shrink-0 bg-neutral-900"
+                  />
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (canFollow || isSelf) {
+                            const friendSeed = acceptedFriends.find((f) => f.uid === act.authorUid);
+                            openUserProfile(
+                              act.authorUid,
+                              friendSeed || {
+                                uid: act.authorUid,
+                                displayName: act.authorName,
+                                handle: act.authorHandle,
+                                photoURL: act.authorAvatar,
+                                bio: '',
+                                favoriteIds: [],
+                              }
+                            );
+                          }
+                        }}
+                        className="flex items-center gap-1.5 min-w-0 hover:opacity-85"
+                      >
+                        <img
+                          src={act.authorAvatar}
+                          alt={act.authorName}
+                          referrerPolicy="no-referrer"
+                          loading="lazy"
+                          className="w-5 h-5 rounded-full object-cover object-[50%_18%] border border-white/15 shrink-0"
+                        />
+                        <span className="text-xs font-bold text-white truncate hover:text-[var(--accent)] transition-colors">
+                          {act.authorName}
                         </span>
-                      </span>
+                      </button>
+
+                      {canFollow && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void toggleFollow({
+                              uid: act.authorUid,
+                              displayName: act.authorName,
+                              handle: act.authorHandle,
+                              photoURL: act.authorAvatar,
+                            });
+                          }}
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold flex items-center gap-1 shrink-0 transition-colors ${
+                            followed
+                              ? 'bg-white/[0.08] text-[#9BA1A6] hover:text-white'
+                              : 'bg-[var(--accent)]/15 border border-[var(--accent)]/40 text-[var(--accent)] hover:bg-[var(--accent)] hover:text-black'
+                          }`}
+                        >
+                          {followed ? (
+                            <>
+                              <UserCheck className="w-2.5 h-2.5" />
+                              <span>Following</span>
+                            </>
+                          ) : (
+                            <span>+ Follow</span>
+                          )}
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <h4 className="text-xs font-bold text-[var(--accent)] truncate group-hover:underline">
+                        {act.mediaTitle}
+                      </h4>
+                      {act.episodeTag && (
+                        <span className="px-1.5 py-0.5 rounded bg-white/[0.07] text-[9px] font-mono font-bold text-white/90 shrink-0">
+                          {act.episodeTag}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2 text-[11px] font-mono text-[#9BA1A6]">
+                      {act.rating > 0 && (
+                        <span className="inline-flex items-center gap-0.5 text-[var(--accent)] font-bold tabular-nums">
+                          <Star className="w-3 h-3 fill-current" />
+                          <span>{act.rating.toFixed(1)}</span>
+                        </span>
+                      )}
+                      <span className="truncate">{act.dateLabel}</span>
+                    </div>
+
+                    {act.review && (
+                      <p className="text-[11px] text-zinc-300/85 line-clamp-2 leading-snug">
+                        &ldquo;{act.review}&rdquo;
+                      </p>
                     )}
-                    <span>{act.watchedAt}</span>
                   </div>
-                  {act.review && (
-                    <p className="text-[11px] text-[#9BA1A6] line-clamp-2 leading-snug">
-                      &ldquo;{act.review}&rdquo;
-                    </p>
-                  )}
                 </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
 
       {topRatedRail.length > 0 && (
         <PosterCarousel
-          title="All-Time Masterpieces (8.7+ IMDb)"
-          icon={<Award className="w-4 h-4 text-[#F5C518]" />}
+          title="Acclaimed Essentials"
+          icon={<Award className="w-4 h-4 text-[var(--accent)]" />}
           items={topRatedRail}
           isLoading={isLoadingDiscover && topRatedRail.length === 0}
         />
@@ -801,7 +1151,7 @@ export const DiscoverView: React.FC = () => {
             </p>
           </div>
 
-          <div className="flex items-center gap-1 bg-[var(--bg-card)] border border-[var(--border-color)] p-1 w-full sm:w-auto overflow-x-auto no-scrollbar">
+          <div className="flex items-center gap-0.5 rounded-full bg-white/[0.04] border border-white/[0.08] p-1 w-full sm:w-auto overflow-x-auto no-scrollbar">
             {(
               [
                 { key: 'all', label: 'All' },
@@ -810,23 +1160,31 @@ export const DiscoverView: React.FC = () => {
                   : []),
                 { key: 'movie', label: 'Movies' },
                 { key: 'tv', label: 'TV Series' },
-                { key: 'top', label: 'Top Rated (8.7+)' },
-                { key: 'party', label: 'IRL Watch Party' },
+                { key: 'top', label: 'Top Rated' },
+                { key: 'party', label: 'Watch Party' },
               ] as const
-            ).map((tab) => (
-              <button
-                key={tab.key}
-                onClick={() => setFilterType(tab.key)}
-                className={`px-3 py-1.5 sm:py-1 text-xs font-semibold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-                  filterType === tab.key
-                    ? 'bg-[var(--accent)] text-black font-black'
-                    : 'text-[#9BA1A6] hover:text-white'
-                }`}
-              >
-                {tab.key === 'party' && <PartyPopper className="w-3.5 h-3.5" />}
-                <span>{tab.label}</span>
-              </button>
-            ))}
+            ).map((tab) => {
+              const isTabActive = filterType === tab.key;
+              return (
+                <button
+                  key={tab.key}
+                  onClick={() => setFilterType(tab.key)}
+                  className={`relative px-3.5 py-1.5 rounded-full text-xs font-semibold tracking-wide transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 active:scale-[0.97] ${
+                    isTabActive ? 'text-black font-bold' : 'text-[#9BA1A6] hover:text-white'
+                  }`}
+                >
+                  {isTabActive && (
+                    <motion.span
+                      layoutId="discover-filter-pill"
+                      transition={{ type: 'spring', stiffness: 460, damping: 34 }}
+                      className="absolute inset-0 rounded-full bg-[var(--accent)] -z-10"
+                    />
+                  )}
+                  {tab.key === 'party' && <PartyPopper className="w-3.5 h-3.5" />}
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -1024,69 +1382,22 @@ export const DiscoverView: React.FC = () => {
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {continueWatching.map((item) => {
-                const barWidth = Math.max(4, Math.min(100, item.progressPercent || 0));
-                const isUpNext = item.progressPercent === 0 && item.elapsedMinutes === 0;
+                const img =
+                  item.backdropUrl ||
+                  resolvePosterUrl(item.mediaId, item.posterUrl, {
+                    imdbId: item.imdbId,
+                    tmdbId: item.tmdbId,
+                    mediaType: item.mediaType,
+                  });
                 return (
-                  <div
+                  <ContinueWatchingCard
                     key={`grid_${item.id}`}
-                    onClick={() => openContinueWatchingItem(item)}
-                    role="button"
-                    tabIndex={0}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' || e.key === ' ') {
-                        e.preventDefault();
-                        openContinueWatchingItem(item);
-                      }
-                    }}
-                    className="group relative bg-[#0a0a0c] hover:bg-black border border-white/[0.1] hover:border-[#F5C518]/70 rounded-xl overflow-hidden cursor-pointer transition-all"
-                  >
-                    <div className="relative aspect-video w-full bg-neutral-950 overflow-hidden">
-                      <img
-                        src={item.backdropUrl || resolvePosterUrl(item.mediaId, item.posterUrl, { imdbId: item.imdbId, tmdbId: item.tmdbId, mediaType: item.mediaType })}
-                        alt={item.title}
-                        referrerPolicy="no-referrer"
-                        loading="lazy"
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300 brightness-90"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/95 via-black/30 to-black/20" />
-                      <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2">
-                        <span className="px-2 py-0.5 rounded bg-black/80 border border-white/15 text-[10px] font-mono font-bold text-white uppercase tracking-wider">
-                          {item.mediaType === 'tv' && item.seasonNumber && item.episodeNumber
-                            ? `S${item.seasonNumber} · E${item.episodeNumber}`
-                            : 'FILM'}
-                        </span>
-                        <span className="px-2 py-0.5 rounded bg-[#F5C518] text-black text-[10px] font-black uppercase tracking-wider">
-                          {isUpNext ? 'Up Next' : `${item.remainingMinutes}m left`}
-                        </span>
-                      </div>
-                      <div className="absolute bottom-0 inset-x-0 h-1 bg-white/15">
-                        <div className="h-full bg-[#F5C518]" style={{ width: `${barWidth}%` }} />
-                      </div>
-                    </div>
-                    <div className="p-3.5 flex items-center justify-between gap-2.5">
-                      <div className="min-w-0 flex-1">
-                        <h3 className="text-sm font-bold text-white truncate group-hover:text-[#F5C518] transition-colors">
-                          {item.title}
-                        </h3>
-                        <p className="text-xs text-[#9BA1A6] truncate mt-0.5">
-                          {item.mediaType === 'tv' && item.episodeTitle
-                            ? item.episodeTitle
-                            : `${item.progressPercent}% watched`}
-                        </p>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void markContinueWatchingWatched(item);
-                        }}
-                        className="h-8 px-2.5 rounded-lg bg-white/[0.06] hover:bg-[#F5C518] hover:text-black border border-white/[0.12] text-white text-[11px] font-bold uppercase tracking-wider inline-flex items-center gap-1 shrink-0 transition-colors"
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5 text-[#F5C518]" />
-                        <span>Watched</span>
-                      </button>
-                    </div>
-                  </div>
+                    item={item}
+                    resolvedImage={img}
+                    onOpen={openContinueWatchingItem}
+                    onMarkWatched={handleMarkContinueWatched}
+                    variant="grid"
+                  />
                 );
               })}
             </div>

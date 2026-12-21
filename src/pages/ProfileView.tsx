@@ -26,9 +26,12 @@ import {
   Crown,
   Shield,
   CheckCircle2,
+  BarChart3,
+  Globe,
+  Lock,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { ImdbBadge } from '../components/RatingBadges';
+import { CinemaAnalyticsView } from '../components/CinemaAnalyticsView';
 import { HeartbeatPulseSvg } from '../components/HeartbeatPulseSvg';
 import { MediaItem, PublicMemberSummary } from '../types';
 
@@ -54,6 +57,8 @@ export const ProfileView: React.FC = () => {
     acceptedFriends,
     incomingFriendRequests,
     outgoingFriendRequests,
+    followingList,
+    toggleFollow,
     searchCommunityMembers,
     getFriendshipWithUser,
     sendFriendRequest,
@@ -61,13 +66,16 @@ export const ProfileView: React.FC = () => {
     removeFriend,
     openUserProfile,
     deleteWatchEntry,
+    getCommunityUserScore,
     isAdmin,
     appConfig,
     setAdminModalOpen,
     setWrappedModalOpen,
   } = useApp();
 
-  const [activeSubTab, setActiveSubTab] = useState<'overview' | 'lists' | 'diary' | 'friends'>('overview');
+  const [activeSubTab, setActiveSubTab] = useState<
+    'overview' | 'analytics' | 'lists' | 'diary' | 'friends' | 'following'
+  >('overview');
   const [isEditing, setIsEditing] = useState(false);
   const [name, setName] = useState(currentUser.name);
   const [handleInput, setHandleInput] = useState(currentUser.handle);
@@ -296,11 +304,12 @@ export const ProfileView: React.FC = () => {
           <div className="absolute inset-0 bg-gradient-to-r from-[var(--bg-card)]/80 via-transparent to-[var(--bg-card)]/80" />
         </div>
 
-        <div className="relative px-5 sm:px-8 pb-8 pt-0 -mt-16 sm:-mt-20 flex flex-col md:flex-row items-center md:items-end justify-between gap-6">
-          <div className="flex flex-col sm:flex-row items-center md:items-end gap-5 text-center sm:text-left">
+        <div className="relative px-5 sm:px-8 pb-6 -mt-14 sm:-mt-16 space-y-5">
+          {/* Row 1: Overlapping Avatar + Name/Handle + Social Counters */}
+          <div className="flex flex-col sm:flex-row items-center sm:items-end gap-4 sm:gap-5 text-center sm:text-left">
             <div className="relative shrink-0">
               <div
-                className={`p-1 transition-all ${
+                className={`p-1 rounded-full transition-all ${
                   isPro
                     ? 'bg-gradient-to-tr from-[#F5C518] via-amber-200 to-[#FACC15] shadow-[0_0_28px_rgba(250,204,21,0.42)]'
                     : 'bg-[var(--bg-card)]'
@@ -312,21 +321,23 @@ export const ProfileView: React.FC = () => {
                   referrerPolicy="no-referrer"
                   onError={(e) => {
                     const target = e.target as HTMLImageElement;
-                    target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(currentUser.name)}&background=18181b&color=F5C518&size=256&bold=true`;
+                    target.src = `https://ui-avatars.com/api/?name=${encodeURIComponent(
+                      currentUser.name
+                    )}&background=18181b&color=F5C518&size=256&bold=true`;
                   }}
-                  className="w-28 h-28 sm:w-32 sm:h-32 object-cover object-[50%_18%] border-2 border-[var(--bg-card)] bg-black shadow-2xl"
+                  className="w-28 h-28 sm:w-32 sm:h-32 rounded-full object-cover object-[50%_18%] border-2 border-[var(--bg-card)] bg-black shadow-2xl"
                 />
               </div>
               {isPro && (
-                <span className="absolute -bottom-2 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-full bg-gradient-to-r from-[#F5C518] via-amber-300 to-[#FACC15] text-black text-[9px] font-black uppercase tracking-widest shadow-lg flex items-center gap-1 whitespace-nowrap">
+                <span className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-gradient-to-r from-[#F5C518] via-amber-300 to-[#FACC15] text-black text-[9px] font-black uppercase tracking-widest shadow-lg flex items-center gap-1 whitespace-nowrap">
                   <Crown className="w-2.5 h-2.5" />
                   <span>PULSE+</span>
                 </span>
               )}
             </div>
 
-            <div>
-              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 mb-1">
+            <div className="flex-1 min-w-0 space-y-2 pb-1">
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
                 <h1 className="text-2xl sm:text-3xl font-black text-white tracking-tight">
                   {currentUser.name}
                 </h1>
@@ -338,65 +349,91 @@ export const ProfileView: React.FC = () => {
                 )}
                 <span className="text-xs text-[#9BA1A6] font-mono">{currentUser.handle}</span>
               </div>
-              <p className="text-xs sm:text-sm text-[#9BA1A6] max-w-xl leading-relaxed">
-                {currentUser.bio}
-              </p>
+
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-4 text-xs font-mono">
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('following')}
+                  className="text-[#9BA1A6] hover:text-white transition-colors tabular-nums"
+                >
+                  <span className="text-white font-black">{followingList.length}</span> Following
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('friends')}
+                  className="text-[#9BA1A6] hover:text-white transition-colors tabular-nums"
+                >
+                  <span className="text-white font-black">{acceptedFriends.length}</span> Friends
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveSubTab('lists')}
+                  className="text-[#9BA1A6] hover:text-white transition-colors tabular-nums"
+                >
+                  <span className="text-white font-black">
+                    {customLists.filter((l) => l.isPublic).length}
+                  </span>{' '}
+                  Public Lists
+                </button>
+              </div>
             </div>
           </div>
 
-          <div className="w-full md:w-auto flex items-center justify-center md:justify-end gap-1.5 sm:gap-2 overflow-x-auto no-scrollbar shrink-0">
-            <button
-              onClick={() => setPulsePlusModalOpen(true)}
-              className={`h-10 px-3 sm:px-4 rounded-full font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95 ${
-                isPro
-                  ? 'bg-gradient-to-r from-[#F5C518] via-amber-300 to-[#FACC15] text-black shadow-[0_0_18px_rgba(250,204,21,0.35)]'
-                  : 'bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-black border border-[var(--accent)]/50'
-              }`}
-            >
-              <Crown className="w-3.5 h-3.5 shrink-0" />
-              <span className="sm:hidden">{isPro ? 'Pulse+' : 'Go Pro'}</span>
-              <span className="hidden sm:inline">{isPro ? 'Pulse+ Active' : 'Upgrade to Pulse+'}</span>
-            </button>
+          {/* Row 2: Clean Bio + Non-Overlapping Action Bar */}
+          <div className="pt-4 border-t border-white/[0.07] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <p className="text-xs sm:text-sm text-[#cbd5e1] max-w-2xl leading-relaxed text-center sm:text-left">
+              {currentUser.bio ? currentUser.bio.replace(/on CinePulse/gi, 'on Pulse') : 'Cinema enthusiast tracking films and series on Pulse.'}
+            </p>
 
-            {(appConfig.wrapped2026Enabled || isAdmin) && (
+            <div className="flex flex-wrap items-center justify-center sm:justify-start lg:justify-end gap-2 shrink-0">
               <button
-                onClick={() => setWrappedModalOpen(true)}
-                className="h-10 px-3 sm:px-4 rounded-full bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-black border border-[var(--accent)]/40 font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
+                onClick={() => setPulsePlusModalOpen(true)}
+                className={`h-9 px-3.5 rounded-full font-black text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95 ${
+                  isPro
+                    ? 'bg-gradient-to-r from-[#F5C518] via-amber-300 to-[#FACC15] text-black shadow-[0_0_18px_rgba(250,204,21,0.3)]'
+                    : 'bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-black border border-[var(--accent)]/50'
+                }`}
               >
-                <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                <span className="sm:hidden">Wrapped</span>
-                <span className="hidden sm:inline">2026 Wrapped</span>
+                <Crown className="w-3.5 h-3.5 shrink-0" />
+                <span>{isPro ? 'Pulse+ Active' : 'Pulse+'}</span>
               </button>
-            )}
 
-            {isAdmin && (
+              {(appConfig.wrapped2026Enabled || isAdmin) && (
+                <button
+                  onClick={() => setWrappedModalOpen(true)}
+                  className="h-9 px-3.5 rounded-full bg-[var(--accent)]/15 hover:bg-[var(--accent)] text-[var(--accent)] hover:text-black border border-[var(--accent)]/40 font-black text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
+                >
+                  <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                  <span>2026 Wrapped</span>
+                </button>
+              )}
+
+              {isAdmin && (
+                <button
+                  onClick={() => setAdminModalOpen(true)}
+                  className="h-9 px-3.5 rounded-full bg-[var(--bg-canvas)] hover:bg-[var(--accent)] text-[var(--accent)] hover:text-black border border-[var(--accent)] font-black text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Admin</span>
+                </button>
+              )}
+
               <button
-                onClick={() => setAdminModalOpen(true)}
-                className="h-10 px-3 sm:px-4 rounded-full bg-[var(--bg-canvas)] hover:bg-[var(--accent)] text-[var(--accent)] hover:text-black border border-[var(--accent)] font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-all active:scale-95"
+                onClick={() => setShowcaseModalOpen(true)}
+                className="h-9 px-3.5 rounded-full bg-[var(--accent)] hover:brightness-110 text-black font-black text-[11px] uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-transform active:scale-95"
               >
-                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
-                <span className="sm:hidden">Admin</span>
-                <span className="hidden sm:inline">Admin Panel</span>
+                <Download className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
+                <span>Export</span>
               </button>
-            )}
 
-            <button
-              onClick={() => setShowcaseModalOpen(true)}
-              className="h-10 px-3.5 sm:px-4 rounded-full bg-[var(--accent)] hover:brightness-110 text-black font-black text-[11px] sm:text-xs uppercase tracking-wider inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-transform active:scale-95 shadow-lg shadow-amber-500/10"
-            >
-              <Download className="w-3.5 h-3.5 stroke-[2.5] shrink-0" />
-              <span className="sm:hidden">Share</span>
-              <span className="hidden sm:inline">Export Showcase</span>
-            </button>
-
-            <button
-              onClick={() => setIsEditing(!isEditing)}
-              className="h-10 px-3 sm:px-4 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-white border border-[var(--border-color)] font-semibold text-[11px] sm:text-xs inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
-            >
-              <Edit3 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
-              <span className="sm:hidden">{isEditing ? 'Done' : 'Edit'}</span>
-              <span className="hidden sm:inline">{isEditing ? 'Cancel Edit' : 'Edit Profile'}</span>
-            </button>
+              <button
+                onClick={() => setIsEditing(!isEditing)}
+                className="h-9 px-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.12] text-white border border-[var(--border-color)] font-semibold text-[11px] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors"
+              >
+                <Edit3 className="w-3.5 h-3.5 text-[var(--accent)] shrink-0" />
+                <span>{isEditing ? 'Cancel' : 'Edit Profile'}</span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -586,60 +623,144 @@ export const ProfileView: React.FC = () => {
         </div>
       </section>
 
-      {/* PROFILE SUB-TABS: Overview & Top 4 | Friends & Community | Lists | Diary */}
-      <div className="flex items-center gap-1 p-1 bg-[var(--bg-card)] border border-[var(--border-color)] overflow-x-auto no-scrollbar max-w-full w-fit transition-colors">
-        <button
-          onClick={() => setActiveSubTab('overview')}
-          className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
-            activeSubTab === 'overview'
-              ? 'bg-[var(--accent)] text-black'
-              : 'text-[#9BA1A6] hover:text-white'
-          }`}
-        >
-          Overview &amp; Top 4
-        </button>
-        <button
-          onClick={() => setActiveSubTab('friends')}
-          className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
-            activeSubTab === 'friends'
-              ? 'bg-[var(--accent)] text-black'
-              : 'text-[#9BA1A6] hover:text-white'
-          }`}
-        >
-          <span>Friends ({acceptedFriends.length})</span>
-          {incomingFriendRequests.length > 0 && (
-            <span
-              className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
-                activeSubTab === 'friends'
-                  ? 'bg-black text-[var(--accent)]'
-                  : 'bg-[var(--accent)] text-black'
+      {/* PROFILE SUB-TABS */}
+      <div className="flex items-center gap-1 p-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-color)] overflow-x-auto no-scrollbar max-w-full w-fit">
+        {(
+          [
+            { id: 'overview', label: 'Top 4' },
+            { id: 'analytics', label: 'Analytics', icon: BarChart3 },
+            { id: 'lists', label: `Public Lists (${customLists.length})` },
+            { id: 'diary', label: `Recent Diary (${watchHistory.length})` },
+            { id: 'following', label: `Following (${followingList.length})` },
+            {
+              id: 'friends',
+              label: `Friends (${acceptedFriends.length})`,
+              badge: incomingFriendRequests.length,
+            },
+          ] as const
+        ).map((tab) => {
+          const active = activeSubTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              onClick={() => setActiveSubTab(tab.id)}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 ${
+                active
+                  ? 'bg-[var(--accent)] text-black'
+                  : 'text-[#9BA1A6] hover:text-white'
               }`}
             >
-              {incomingFriendRequests.length}
-            </span>
-          )}
-        </button>
-        <button
-          onClick={() => setActiveSubTab('lists')}
-          className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
-            activeSubTab === 'lists'
-              ? 'bg-[var(--accent)] text-black'
-              : 'text-[#9BA1A6] hover:text-white'
-          }`}
-        >
-          Lists ({customLists.length})
-        </button>
-        <button
-          onClick={() => setActiveSubTab('diary')}
-          className={`px-4 py-1.5 text-xs font-bold uppercase tracking-wider transition-colors whitespace-nowrap shrink-0 ${
-            activeSubTab === 'diary'
-              ? 'bg-[var(--accent)] text-black'
-              : 'text-[#9BA1A6] hover:text-white'
-          }`}
-        >
-          Recent Diary ({watchHistory.length})
-        </button>
+              {'icon' in tab && tab.icon && <tab.icon className="w-3.5 h-3.5" />}
+              <span>{tab.label}</span>
+              {'badge' in tab && tab.badge && tab.badge > 0 ? (
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-mono font-black ${
+                    active ? 'bg-black text-[var(--accent)]' : 'bg-[var(--accent)] text-black'
+                  }`}
+                >
+                  {tab.badge}
+                </span>
+              ) : null}
+            </button>
+          );
+        })}
       </div>
+
+      {/* ANALYTICS SUB-TAB (Pulse+ Deep Cinema Analytics) */}
+      {activeSubTab === 'analytics' && (
+        <section className="view-enter">
+          <CinemaAnalyticsView
+            history={watchHistory}
+            mediaList={mediaList}
+            locked={!isPro}
+            onUnlockClick={() => setPulsePlusModalOpen(true)}
+          />
+        </section>
+      )}
+
+      {/* FOLLOWING SUB-TAB */}
+      {activeSubTab === 'following' && (
+        <section className="space-y-4 view-enter">
+          <div className="flex items-center justify-between pb-2 border-b border-white/[0.08]">
+            <div>
+              <h3 className="text-base font-bold text-white uppercase tracking-tight">
+                Following ({followingList.length})
+              </h3>
+              <p className="text-xs text-[#9BA1A6] mt-0.5">
+                Logs, reviews, and public lists from accounts you follow are boosted in Discover.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setCurrentView('search')}
+              className="px-3.5 py-1.5 rounded-full bg-[var(--accent)] text-black text-xs font-black uppercase tracking-wider"
+            >
+              Find People
+            </button>
+          </div>
+
+          {followingList.length === 0 ? (
+            <div className="p-8 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] text-center space-y-2">
+              <Users className="w-8 h-8 text-white/25 mx-auto" />
+              <p className="text-sm font-bold text-white">Not following anyone yet</p>
+              <p className="text-xs text-[#9BA1A6] max-w-sm mx-auto">
+                Tap + Follow on members across Discover, Search, or Public Lists to curate your feed.
+              </p>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {followingList.map((f) => (
+                <div
+                  key={f.targetUid}
+                  onClick={() =>
+                    openUserProfile(f.targetUid, {
+                      uid: f.targetUid,
+                      displayName: f.displayName,
+                      handle: f.handle,
+                      photoURL: f.photoURL,
+                      bio: '',
+                      favoriteIds: [],
+                    })
+                  }
+                  className="p-4 rounded-2xl bg-[var(--bg-card)] border border-[var(--border-color)] hover:border-[var(--accent)]/60 flex items-center justify-between gap-3 cursor-pointer transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <img
+                      src={f.photoURL}
+                      alt={f.displayName}
+                      referrerPolicy="no-referrer"
+                      className="w-11 h-11 rounded-full object-cover border border-white/15 shrink-0"
+                    />
+                    <div className="min-w-0">
+                      <span className="text-sm font-bold text-white block truncate">
+                        {f.displayName}
+                      </span>
+                      <span className="text-xs font-mono text-[var(--accent)] block truncate">
+                        {f.handle}
+                      </span>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      void toggleFollow({
+                        uid: f.targetUid,
+                        displayName: f.displayName,
+                        handle: f.handle,
+                        photoURL: f.photoURL,
+                      });
+                    }}
+                    className="h-8 px-3 rounded-full bg-white/[0.06] hover:bg-rose-950/60 border border-white/[0.12] hover:border-rose-500/40 text-xs font-bold text-[#9BA1A6] hover:text-rose-200 transition-colors shrink-0"
+                  >
+                    Unfollow
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* SUB-TAB 1: TOP 4 SHOWCASE */}
       {activeSubTab === 'overview' && (
@@ -706,8 +827,11 @@ export const ProfileView: React.FC = () => {
                         <span className="text-xs font-bold text-white block truncate">
                           {media.title}
                         </span>
-                        {(media.imdbRating || media.rating) > 0 && (
-                          <ImdbBadge score={media.imdbRating || media.rating} size="xs" />
+                        {(getCommunityUserScore(media) ?? 0) > 0 && (
+                          <span className="inline-flex items-center gap-1 text-[10px] font-mono font-bold text-[var(--accent)] tabular-nums">
+                            <Star className="w-2.5 h-2.5 fill-current" />
+                            <span>{(getCommunityUserScore(media) ?? 0).toFixed(1)}</span>
+                          </span>
                         )}
                       </div>
                     )}
@@ -834,11 +958,27 @@ export const ProfileView: React.FC = () => {
                   onClick={() => setCurrentView('lists')}
                   className="p-4 bg-[#0a0a0c] hover:bg-black border border-white/[0.08] hover:border-[#F5C518] cursor-pointer transition-colors space-y-3"
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 bg-[#F5C518]/15 text-[#F5C518]">
-                      {list.isRanked ? 'Ranked' : 'Unranked'}
-                    </span>
-                    <span className="text-xs font-mono text-[#9BA1A6]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[10px] font-black uppercase tracking-wider px-2 py-0.5 rounded bg-[var(--accent)]/15 text-[var(--accent)]">
+                        {list.isRanked ? 'Ranked' : 'Open'}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded inline-flex items-center gap-1 ${
+                          list.isPublic
+                            ? 'bg-emerald-500/15 text-emerald-300'
+                            : 'bg-white/[0.06] text-[#9BA1A6]'
+                        }`}
+                      >
+                        {list.isPublic ? (
+                          <Globe className="w-2.5 h-2.5" />
+                        ) : (
+                          <Lock className="w-2.5 h-2.5" />
+                        )}
+                        <span>{list.isPublic ? 'Public' : 'Private'}</span>
+                      </span>
+                    </div>
+                    <span className="text-xs font-mono text-[#9BA1A6] tabular-nums">
                       {list.mediaIds.length} titles
                     </span>
                   </div>
@@ -1226,8 +1366,8 @@ export const ProfileView: React.FC = () => {
 
       {/* MULTI-SELECT TOP 4 FAVORITE PICKER MODAL */}
       {isFavoritePickerOpen && (
-        <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/90 backdrop-blur-md">
-          <div className="relative w-full sm:max-w-xl max-h-[85vh] flex flex-col bg-[var(--bg-elevated)] border-t sm:border border-[var(--border-color)] rounded-t-3xl sm:rounded-2xl overflow-hidden shadow-2xl">
+        <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:p-4 bg-black/85 backdrop-blur-2xl">
+          <div className="relative w-full sm:max-w-xl max-h-[85vh] flex flex-col bg-[var(--bg-elevated)]/96 border-t sm:border border-white/[0.14] rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-[0_32px_90px_-20px_rgba(0,0,0,0.9)]">
             {/* Sticky Header */}
             <div className="shrink-0 p-4 sm:p-5 border-b border-[var(--border-color)] bg-black/40 space-y-3">
               <div className="flex items-start justify-between gap-3">
