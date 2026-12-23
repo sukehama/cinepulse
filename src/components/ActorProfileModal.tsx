@@ -336,16 +336,10 @@ export const ActorProfileModal: React.FC = () => {
                             className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                           />
 
-                          {/* Media Type + Rating Badges */}
+                          {/* Media Type Badge */}
                           <span className="absolute top-2 left-2 px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-md border border-white/15 text-[9px] font-black uppercase tracking-wider text-white/90">
                             {role.mediaType === 'tv' ? 'SERIES' : 'FILM'}
                           </span>
-                          {role.rating > 0 && (
-                            <span className="absolute top-2 right-2 px-1.5 py-0.5 rounded bg-black/80 backdrop-blur-md border border-white/15 inline-flex items-center gap-0.5 text-[10px] font-mono font-bold text-[#F5C518]">
-                              <Star className="w-2.5 h-2.5 fill-current" />
-                              <span>{role.rating.toFixed(1)}</span>
-                            </span>
-                          )}
                         </div>
 
                         <div className="p-2.5">

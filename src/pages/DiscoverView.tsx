@@ -615,61 +615,57 @@ export const DiscoverView: React.FC = () => {
               </p>
 
               {/* Prominent Tactile Action Row */}
-              <div
-                className={`grid gap-2.5 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center ${
-                  !spotlightUnreleased
-                    ? 'grid-cols-[1.35fr_1fr_auto]'
-                    : 'grid-cols-[1.35fr_1fr]'
-                }`}
-              >
+              <div className="grid grid-cols-1 sm:flex sm:flex-wrap sm:items-center gap-2.5 w-full sm:w-auto">
                 <button
                   onClick={() => openMediaDetail(spotlight)}
-                  className="h-11 px-4 sm:px-7 rounded-full bg-[var(--accent)] hover:brightness-110 text-black font-black text-xs sm:text-sm tracking-wide flex items-center justify-center gap-2 transition-all active:scale-[0.97] shadow-[0_10px_30px_-8px_var(--accent-glow)] whitespace-nowrap min-w-0"
+                  className="h-11 w-full sm:w-auto px-5 sm:px-7 rounded-full bg-[var(--accent)] hover:brightness-110 text-black font-black text-xs sm:text-sm tracking-wide flex items-center justify-center gap-2 transition-all active:scale-[0.97] shadow-[0_10px_30px_-8px_var(--accent-glow)] whitespace-nowrap"
                 >
                   <Play className="w-3.5 h-3.5 sm:w-4 sm:h-4 fill-current shrink-0" />
                   <span>Details</span>
                 </button>
 
-                <button
-                  onClick={(e) => {
-                    if (!spotlightInWatchlist) {
-                      triggerFlyTo('watchlist', e.currentTarget, {
-                        posterUrl: resolvePosterUrl(spotlight.id, spotlight.posterUrl, spotlight),
-                      });
-                    }
-                    toggleWatchlist(spotlight.id);
-                  }}
-                  className={`h-11 px-3.5 sm:px-5 rounded-full border backdrop-blur-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-[0.97] min-w-0 ${
-                    spotlightInWatchlist
-                      ? 'bg-[var(--accent)]/20 border-[var(--accent)] text-[var(--accent)]'
-                      : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/[0.16] text-white'
-                  }`}
-                >
-                  <Bookmark
-                    className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
-                      spotlightInWatchlist ? 'fill-current' : ''
-                    }`}
-                  />
-                  <span className="truncate">
-                    {spotlightUnreleased
-                      ? spotlightInWatchlist
-                        ? 'Notify ✓'
-                        : 'Notify Me'
-                      : spotlightInWatchlist
-                      ? 'Watchlisted'
-                      : 'Watchlist'}
-                  </span>
-                </button>
-
-                {!spotlightUnreleased && (
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2.5 w-full sm:w-auto">
                   <button
-                    onClick={() => openLogModal(spotlight)}
-                    className="h-11 px-4 sm:px-5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-white font-semibold text-xs sm:text-sm border border-white/[0.16] backdrop-blur-xl flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-[0.97] shrink-0"
+                    onClick={(e) => {
+                      if (!spotlightInWatchlist) {
+                        triggerFlyTo('watchlist', e.currentTarget, {
+                          posterUrl: resolvePosterUrl(spotlight.id, spotlight.posterUrl, spotlight),
+                        });
+                      }
+                      toggleWatchlist(spotlight.id);
+                    }}
+                    className={`h-11 px-4 sm:px-5 rounded-full border backdrop-blur-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-[0.97] w-full sm:w-auto ${
+                      spotlightInWatchlist
+                        ? 'bg-[var(--accent)]/20 border-[var(--accent)] text-[var(--accent)]'
+                        : 'bg-white/[0.08] hover:bg-white/[0.14] border-white/[0.16] text-white'
+                    }`}
                   >
-                    <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.75] text-[var(--accent)] shrink-0" />
-                    <span>Log</span>
+                    <Bookmark
+                      className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 ${
+                        spotlightInWatchlist ? 'fill-current' : ''
+                      }`}
+                    />
+                    <span className="truncate">
+                      {spotlightUnreleased
+                        ? spotlightInWatchlist
+                          ? 'Notify ✓'
+                          : 'Notify Me'
+                        : spotlightInWatchlist
+                        ? 'Watchlisted'
+                        : 'Watchlist'}
+                    </span>
                   </button>
-                )}
+
+                  {!spotlightUnreleased && (
+                    <button
+                      onClick={() => openLogModal(spotlight)}
+                      className="h-11 px-4 sm:px-5 rounded-full bg-white/[0.08] hover:bg-white/[0.14] text-white font-semibold text-xs sm:text-sm border border-white/[0.16] backdrop-blur-xl flex items-center justify-center gap-1.5 transition-all whitespace-nowrap active:scale-[0.97] w-full sm:w-auto"
+                    >
+                      <Check className="w-3.5 h-3.5 sm:w-4 sm:h-4 stroke-[2.75] text-[var(--accent)] shrink-0" />
+                      <span>Log</span>
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
           </div>
